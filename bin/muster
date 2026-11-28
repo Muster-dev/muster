@@ -335,6 +335,11 @@ case "${1:-}" in
     source "$MUSTER_ROOT/lib/commands/history.sh"
     cmd_history "$@"
     ;;
+  insights|stats)
+    shift
+    source "$MUSTER_ROOT/lib/commands/insights.sh"
+    cmd_insights "$@"
+    ;;
   explain|why)
     shift
     source "$MUSTER_ROOT/lib/commands/explain.sh"
@@ -471,6 +476,7 @@ case "${1:-}" in
     echo "  abort       Stop a rollout, 100% traffic back to stable (abort <svc>)"
     echo "  diff        Show what changed since last deploy (<service> or all)"
     echo "  history     Show deploy/rollback history (--all, <service>)"
+    echo "  insights    Deploy times, trends and speed-up suggestions (<service>, --days N, --fix)"
     echo "  hooks       List and inspect hook scripts (hooks <svc> <hook>)"
     echo "  doctor      Run project diagnostics (--fix to auto-repair)"
     echo "  explain     Explain the last failure in plain words (<service>, --log FILE, --fix)"

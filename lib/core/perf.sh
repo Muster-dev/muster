@@ -327,11 +327,13 @@ _perf_slow_notice() {
     "$(_perf_fmt "$secs")" "$(_perf_fmt "$med")" "$svc" "${RESET}"
 }
 
-# 41s / 2m05s / 1h 05m
+# 41s / 2m05s / 1h 05m / 3d 4h
 _perf_fmt() {
   local s="${1:-0}"
   [[ "$s" =~ ^[0-9]+$ ]] || s=0
-  if (( s >= 3600 )); then
+  if (( s >= 172800 )); then
+    printf '%dd %dh' $(( s / 86400 )) $(( (s % 86400) / 3600 ))
+  elif (( s >= 3600 )); then
     printf '%dh %02dm' $(( s / 3600 )) $(( (s % 3600) / 60 ))
   elif (( s >= 60 )); then
     printf '%dm%02ds' $(( s / 60 )) $(( s % 60 ))
