@@ -48,7 +48,7 @@ H
 }
 
 _token() {
-  MUSTER_TOKEN=$("$M" auth create t --scope admin 2>/dev/null | awk '/Token:/{print $2; exit}')
+  MUSTER_TOKEN=$("$M" auth create t --scope admin 2>/dev/null | awk '/Token:/ && !t {t = $2} END {print t}')
   export MUSTER_TOKEN
 }
 _dep() { _kube_get deployment "$1" prod | jq -r "$2"; }
