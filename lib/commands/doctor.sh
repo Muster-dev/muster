@@ -21,6 +21,7 @@ cmd_doctor() {
         echo "  Health & Runtime      Health endpoints, ports, timeouts"
         echo "  Storage & Maintenance Logs, PIDs, build context, disk space"
         echo "  Deploy Readiness      Ports, env vars, git state, stale locks"
+        echo "  Performance           Top speed-up from muster insights (timed deploys)"
         echo ""
         echo "Flags:"
         echo "  --fix           Fix what it can: safe fixes run automatically, others"
@@ -1228,6 +1229,36 @@ $(cat "$_hf" 2>/dev/null)"
   }
   if _env_check_present "$project_dir"; then
     _doc_run_category "Environment" "Checking muster env..." _doc_cat_env
+  fi
+
+  # ════════════════════════════════════════════════
+  # Category 9: Performance (muster insights; once deploys recorded timing)
+  # ════════════════════════════════════════════════
+  _doc_cat_perf() {
+    source "$MUSTER_ROOT/lib/core/perf.sh"
+    source "$MUSTER_ROOT/lib/core/insights.sh"
+    local _ins _n _timed _top _id _title _save _cmd
+    _ins=$(_insights_json "$project_dir" 30 2>/dev/null) || _ins=""
+    if [[ -z "$_ins" ]]; then
+      _doc_warn "Couldn't read deploy timing (muster insights)"
+      return 0
+    fi
+    _timed=$(printf '%s' "$_ins" | jq -r '.summary.timed // 0')
+    _n=$(printf '%s' "$_ins" | jq -r '.suggestions | length')
+    if [[ "$_n" != "0" ]]; then
+      IFS=$'\x1f' read -r _id _title _save _cmd <<<"$(printf '%s' "$_ins" | jq -r '.suggestions[0]
+        | [.id, .title, (.savings_per_month_seconds | tostring), (.fix.command // "")] | join("\u001f")')"
+      _doc_warn "Speed-up: ${_title} (~$(_perf_fmt "$_save")/month)" "${_cmd:-muster insights}"
+      (( _n > 1 )) && _doc_detail "$(( _n - 1 )) more — muster insights"
+      [[ -n "$_cmd" ]] && _doc_detail "Fix: ${_cmd}"
+    elif (( _timed >= 3 )); then
+      _doc_pass "No speed-ups found in ${_timed} timed deploys (30 days)"
+    else
+      _doc_pass "Deploy timing: ${_timed} timed deploy(s) so far — suggestions need a few more"
+    fi
+  }
+  if grep -q '"phases":' "${project_dir}/.muster/logs/deploy-events.log" 2>/dev/null && has_cmd jq; then
+    _doc_run_category "Performance" "Checking deploy performance..." _doc_cat_perf
   fi
 
   if [[ "$_json_mode" == "false" && "$MUSTER_MINIMAL" != "true" ]]; then

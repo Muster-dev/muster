@@ -221,7 +221,7 @@ fi
 if ! has_cmd jq; then
   # Commands that check for jq themselves say it in their own error
   case "${1:-}" in
-    ""|setup|init|deploy|status|logs|rollback|restart|dev|history|diff|doctor|cleanup|hooks|explain|why|fleet|group|settings|promote|abort)
+    ""|setup|init|deploy|status|logs|rollback|restart|dev|history|insights|diff|doctor|cleanup|hooks|explain|why|fleet|group|settings|promote|abort)
       printf '  %b!%b jq is not installed: env, rollouts, fleet, history and --json need it\n' "$YELLOW" "$RESET" >&2
       printf '    %bInstall:%b %s\n' "$DIM" "$RESET" "$(_install_hint jq)" >&2
       ;;
@@ -352,6 +352,11 @@ case "${1:-}" in
     shift
     source "$MUSTER_ROOT/lib/commands/history.sh"
     cmd_history "$@"
+    ;;
+  insights)
+    shift
+    source "$MUSTER_ROOT/lib/commands/insights.sh"
+    cmd_insights "$@"
     ;;
   explain|why)
     shift
@@ -508,6 +513,7 @@ case "${1:-}" in
     _h restart    "Restart a service without redeploying"
     _h dev        "Deploy, then watch health every 5s (Ctrl+C cleans up)"
     _h history    "Deploy and rollback history"
+    _h insights   "Deploy times, trends and speed-up suggestions (--fix)"
     _h diff       "Commits and files changed since the last deploy"
 
     _h_sec "Rollouts"

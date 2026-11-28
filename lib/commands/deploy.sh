@@ -17,6 +17,7 @@ source "$MUSTER_ROOT/lib/commands/history.sh"
 source "$MUSTER_ROOT/lib/core/preflight.sh"
 source "$MUSTER_ROOT/lib/core/suggest.sh"
 source "$MUSTER_ROOT/lib/core/rollout_k8s.sh"
+source "$MUSTER_ROOT/lib/core/perf.sh"
 
 # Run a deploy command with TUI stream box (interactive) or plain (non-interactive)
 # Usage: _deploy_run_hook "title" "log_file" command args...
@@ -93,6 +94,7 @@ _DR_VERSION=()  # deployed version label ("" if unknown)
 _DR_IMAGE=()    # deployed image ("" if unknown)
 _DR_STRATEGY=() # rolling | blue-green | canary
 _DR_RSTATE=()   # rollout state after the deploy (complete, paused, …; "" for rolling)
+_DR_PHASES=()   # phase timing JSON (lib/core/perf.sh) or null
 
 # Args: svc name result duration health log is_error [version image strategy rollout_state]
 _deploy_record() {
@@ -108,6 +110,11 @@ _deploy_record() {
   _DR_IMAGE[$i]="${9:-}"
   _DR_STRATEGY[$i]="${10:-}"
   _DR_RSTATE[$i]="${11:-}"
+  if [[ "$_PERF_ON" == "true" && "$_PERF_SVC" == "$1" ]]; then
+    _DR_PHASES[$i]=$(_perf_phases_json)
+  else
+    _DR_PHASES[$i]="null"
+  fi
 }
 
 # Record every service after position $1 (0-based) as skipped — used when a
@@ -178,7 +185,7 @@ _deploy_summary() {
     i=0
     while (( i < n )); do
       [[ "$first" == "true" ]] && first=false || items="${items},"
-      items="${items}{\"service\":$(_json_str "${_DR_SVC[$i]}"),\"name\":$(_json_str "${_DR_NAME[$i]}"),\"result\":$(_json_str "${_DR_RESULT[$i]}"),\"duration\":$(_json_int "${_DR_DUR[$i]}" 0),\"health\":$(_json_str "${_DR_HEALTH[$i]}"),\"log_file\":$(_json_str "${_DR_LOG[$i]}"),\"version\":$(_json_str_or_null "${_DR_VERSION[$i]:-}"),\"image\":$(_json_str_or_null "${_DR_IMAGE[$i]:-}"),\"strategy\":$(_json_str_or_null "${_DR_STRATEGY[$i]:-}"),\"rollout_state\":$(_json_str_or_null "${_DR_RSTATE[$i]:-}")}"
+      items="${items}{\"service\":$(_json_str "${_DR_SVC[$i]}"),\"name\":$(_json_str "${_DR_NAME[$i]}"),\"result\":$(_json_str "${_DR_RESULT[$i]}"),\"duration\":$(_json_int "${_DR_DUR[$i]}" 0),\"health\":$(_json_str "${_DR_HEALTH[$i]}"),\"log_file\":$(_json_str "${_DR_LOG[$i]}"),\"version\":$(_json_str_or_null "${_DR_VERSION[$i]:-}"),\"image\":$(_json_str_or_null "${_DR_IMAGE[$i]:-}"),\"strategy\":$(_json_str_or_null "${_DR_STRATEGY[$i]:-}"),\"rollout_state\":$(_json_str_or_null "${_DR_RSTATE[$i]:-}"),\"phases\":${_DR_PHASES[$i]:-null}}"
       i=$(( i + 1 ))
     done
     local _stopped=false
@@ -335,6 +342,7 @@ _deploy_rollout_hook() {
   local _all_env="${_cred_env_lines:+${_cred_env_lines}
 }${_k8s_env_lines}
 ${extra}"
+  _perf_start HOOK
   if [[ "$_json_mode" == "true" ]]; then
     {
       if remote_is_enabled "$svc"; then
@@ -370,6 +378,10 @@ ${extra}"
     rc=$?
     unset _SIB_REDRAW_FN
   fi
+  _perf_stop HOOK
+  _PERF_EXIT="$rc"
+  (( rc != 0 )) && _PERF_FAILED_PHASE="hook"
+  _perf_scan_log "$_DRH_LOG"
   while IFS='=' read -r _ek _ev; do
     [[ -z "$_ek" ]] && continue
     unset "$_ek"
@@ -389,6 +401,15 @@ ${extra}"
     hints_record_failure "$svc" "deploy" "$rc" "$_DRH_LOG" 2>/dev/null || true
   fi
   return $rc
+}
+
+# Write the "deploy ok" event for a rolling deploy once — after the health
+# check (so it carries the health timing) and before any menu or prompt.
+# Reads the caller's svc/_git_sha/_svc_version/_ok_logged.
+_deploy_ok_event() {
+  [[ "${_ok_logged:-false}" == "true" ]] && return 0
+  _ok_logged=true
+  _history_log_event "$svc" "deploy" "ok" "${_git_sha:-}" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
 }
 
 # Deploy one service with blue-green / canary. Uses the caller's loop
@@ -437,6 +458,7 @@ _deploy_rollout_one() {
     local _gp_remote _gp_branch _gp_rc=0
     _gp_remote=$(config_get ".services.${svc}.git_pull.remote"); [[ "$_gp_remote" == "null" || -z "$_gp_remote" ]] && _gp_remote="origin"
     _gp_branch=$(config_get ".services.${svc}.git_pull.branch"); [[ "$_gp_branch" == "null" || -z "$_gp_branch" ]] && _gp_branch="main"
+    _perf_start GIT
     if remote_is_enabled "$svc"; then
       _remote_load_config "$svc"; _remote_build_opts
       # shellcheck disable=SC2086
@@ -444,6 +466,7 @@ _deploy_rollout_one() {
     else
       git pull "$_gp_remote" "$_gp_branch" >/dev/null 2>&1 || _gp_rc=$?
     fi
+    _perf_stop GIT
     (( _gp_rc != 0 )) && warn "git pull failed for ${name} — deploying the current code" >&2
   fi
 
@@ -481,6 +504,7 @@ _deploy_rollout_one() {
   if ! _hook_security_check "$_hook_check_path" "$project_dir" > "$_ro_lock_out"; then
     err "${name} not deployed — hook blocked by security check" >&2
     [[ "$_json_mode" == "true" ]] && printf '{"event":"done","service":"%s","status":"blocked"}\n' "$svc"
+    _PERF_FAILED_PHASE="blocked"
     _history_log_event "$svc" "deploy" "failed" "" "$(_rollout_sanitize_label "$_ver")" "" "$_stype"
   else
     _RO_JSON="$_json_mode"
@@ -489,7 +513,10 @@ _deploy_rollout_one() {
     [[ -t 0 && "$_json_mode" != "true" ]] && _RO_INTERACTIVE=true
     _RO_HOOK_FN="_deploy_rollout_hook"
     _MUSTER_CANCEL_SVC="$svc"
+    _perf_start ROLLOUT
     _rollout_deploy "$svc" "$_ver" "$_stype" || _rc=$?
+    _PERF_ROLLOUT_S=$(_perf_rollout_secs)
+    _PERF_ROLLOUT_T0=""
     _MUSTER_CANCEL_SVC=""
     _RO_HOOK_FN=""
     case "$_RO_RESULT" in
@@ -534,6 +561,9 @@ _deploy_rollout_one() {
   _service_lock_release "$project_dir" "$svc"
   _deploy_record "$svc" "$name" "$_result" "$(( $(date +%s) - _svc_t0 ))" "$_health" "$log_file" "$_err" \
     "$(_ro_st candidate_version)" "$(_ro_st candidate_image)" "$_stype" "$(_ro_st state)"
+  if [[ "$_json_mode" != "true" && "$_result" == "deployed" ]]; then
+    _perf_slow_notice "$project_dir" "$svc" "$name" "$(( $(_perf_end) - ${_PERF_ATTEMPT_T0:-$(_perf_end)} ))"
+  fi
   [[ "$_json_mode" == "true" ]] || echo ""
   return 0
 }
@@ -955,6 +985,7 @@ _deploy_main() {
   fi
 
   # ── Hook approval gate + tool preflight (real deploys only) ──
+  _perf_run_begin
   if [[ "$dry_run" == "false" ]] && (( total > 0 )); then
     local _gate_ok=true _gate_reason=""
     if [[ "$_json_mode" == "true" ]]; then
@@ -965,6 +996,7 @@ _deploy_main() {
       _hook_trust_gate "$project_dir" "deploy" "$_gate_tty" "$_approve_hooks" "${services[@]}" || { _gate_ok=false; _gate_reason="hooks_not_approved"; }
     fi
     local _gate_msg=""
+    _perf_start PREFLIGHT
     if [[ "$_gate_ok" == "true" && "$_no_preflight" != "true" ]]; then
       if [[ "$_json_mode" == "true" ]]; then
         local _pf_out="" _pf_rc=0
@@ -977,6 +1009,11 @@ _deploy_main() {
       else
         _deploy_preflight "$project_dir" "${services[@]}" || { _gate_ok=false; _gate_reason="preflight_failed"; }
       fi
+    fi
+    if [[ "$_no_preflight" != "true" ]]; then
+      _perf_stop PREFLIGHT
+    else
+      _PERF_PREFLIGHT_T0=""
     fi
     if [[ "$_gate_ok" == "false" ]]; then
       if [[ "$_json_mode" == "true" ]]; then
@@ -1070,6 +1107,7 @@ _deploy_main() {
     [[ -z "$name" || "$name" == "null" ]] && name="$svc"
     local _svc_t0 _svc_result="" _svc_health="-" _svc_log=""
     _svc_t0=$(date +%s)
+    [[ "$dry_run" == "false" ]] && _perf_svc_begin "$svc"
     local hook="${project_dir}/.muster/hooks/${svc}/deploy.sh"
     local _hook_dir="${project_dir}/.muster/hooks/${svc}"
     local _use_just=false
@@ -1182,6 +1220,7 @@ _deploy_main() {
           "$svc" "$_gp_remote" "$_gp_branch"
 
         local _gp_rc=0
+        _perf_start GIT
         if remote_is_enabled "$svc"; then
           _remote_load_config "$svc"
           _remote_build_opts
@@ -1191,6 +1230,7 @@ _deploy_main() {
         else
           git pull "$_gp_remote" "$_gp_branch" >/dev/null 2>&1 || _gp_rc=$?
         fi
+        _perf_stop GIT
 
         if (( _gp_rc != 0 )); then
           printf '{"event":"git_pull","service":"%s","status":"failed","exit_code":%d}\n' "$svc" "$_gp_rc"
@@ -1213,6 +1253,7 @@ _deploy_main() {
       [[ "$_use_just" == "true" ]] && _jhook_check="${_hook_dir}/justfile"
       if ! _hook_security_check "$_jhook_check" "$project_dir" >&2; then
         printf '{"event":"done","service":"%s","status":"blocked"}\n' "$svc"
+        _PERF_FAILED_PHASE="blocked"
         _history_log_event "$svc" "deploy" "failed" ""
         _deploy_record "$svc" "$name" "failed" "$(( $(date +%s) - _svc_t0 ))" "-" "" "true"
         _service_lock_release "$project_dir" "$svc"
@@ -1224,6 +1265,7 @@ _deploy_main() {
       local _json_deploy_start_time
       _json_deploy_start_time=$(date +%s)
       _MUSTER_CANCEL_SVC="$svc"
+      _perf_start HOOK
       {
         if remote_is_enabled "$svc"; then
           _remote_load_config "$svc"
@@ -1250,6 +1292,9 @@ ${_k8s_env_lines}"
         printf '{"event":"log","service":"%s","line":"%s"}\n' "$svc" "$(_json_esc "${_jline//$_JSON_CR/}")"
       done
       _deploy_rc=${PIPESTATUS[0]}
+      _perf_stop HOOK
+      _PERF_EXIT="$_deploy_rc"
+      _perf_scan_log "$log_file"
       _deploy_check_cancel
       _MUSTER_CANCEL_SVC=""
 
@@ -1259,7 +1304,6 @@ ${_k8s_env_lines}"
         _svc_health="disabled"
         printf '{"event":"done","service":"%s","status":"success"}\n' "$svc"
         _deploy_verify "$log_file" "$svc" "$_json_deploy_start_time" "json"
-        _history_log_event "$svc" "deploy" "ok" "" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
         export MUSTER_DEPLOY_STATUS="success"
         run_skill_hooks "post-deploy" "$svc" 2>/dev/null
 
@@ -1278,6 +1322,7 @@ ${_k8s_env_lines}"
         if [[ "$_health_avail" == "true" ]]; then
           printf '{"event":"health","service":"%s","status":"checking"}\n' "$svc"
           local _health_ok=false
+          _perf_start HEALTH
           if remote_is_enabled "$svc"; then
             _remote_load_config "$svc"
             _remote_build_opts
@@ -1291,6 +1336,7 @@ ${_k8s_env_lines}"
           else
             "$health_hook" &>/dev/null && _health_ok=true
           fi
+          _perf_stop HEALTH
           if [[ "$_health_ok" == "true" ]]; then
             _svc_health="healthy"
             printf '{"event":"health","service":"%s","status":"healthy"}\n' "$svc"
@@ -1302,6 +1348,9 @@ ${_k8s_env_lines}"
             _ci_annotate_health "$svc"
           fi
         fi
+        # Written after the health check so the event carries its timing
+        _PERF_HEALTH_STATUS="$_svc_health"
+        _history_log_event "$svc" "deploy" "ok" "$(_git_current_sha 2>/dev/null)" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
       else
         _svc_result="failed"
         if (( _deploy_rc == 124 )); then
@@ -1512,13 +1561,16 @@ ${_k8s_env_lines}"
       }
       _SIB_REDRAW_FN="_deploy_redraw_preamble"
 
+      local _ok_logged=false
       while true; do
         local log_file
         log_file="${log_dir}/${svc}-deploy-$(date +%Y%m%d-%H%M%S).log"
+        _perf_attempt_begin
 
         # Auto git pull before deploy hook
         if [[ "$_gp_enabled" == "true" ]]; then
           local _gp_output="" _gp_rc=0
+          _perf_start GIT
           if remote_is_enabled "$svc"; then
             start_spinner "Pulling ${_gp_remote}/${_gp_branch} on $(remote_desc "$svc")"
             _remote_load_config "$svc"
@@ -1531,6 +1583,7 @@ ${_k8s_env_lines}"
             _gp_output=$(git pull "$_gp_remote" "$_gp_branch" 2>&1) || _gp_rc=$?
           fi
           stop_spinner
+          _perf_stop GIT
 
           if (( _gp_rc != 0 )); then
             err "git pull failed for ${name}"
@@ -1579,12 +1632,14 @@ ${_k8s_env_lines}"
         if ! _hook_security_check "$_hook_check_path" "$project_dir"; then
           err "${name} not deployed — hook blocked by security check"
           _svc_result="failed"
+          _PERF_FAILED_PHASE="blocked"
           break
         fi
         _svc_log="$log_file"
 
         local rc=0
         _MUSTER_CANCEL_SVC="$svc"
+        _perf_start HOOK
         if remote_is_enabled "$svc"; then
           # ── Remote deploy via SSH ──
           info "Deploying ${name} remotely ($(remote_desc "$svc"))"
@@ -1614,6 +1669,9 @@ ${_k8s_env_lines}"
           fi
         fi
         rc=$?
+        _perf_stop HOOK
+        _PERF_EXIT="$rc"
+        _perf_scan_log "$log_file"
         unset _SIB_REDRAW_FN
         _deploy_check_cancel
         _MUSTER_CANCEL_SVC=""
@@ -1644,7 +1702,6 @@ ${_k8s_env_lines}"
             _git_save_deploy_sha "$svc" "$_git_sha"
           fi
 
-          _history_log_event "$svc" "deploy" "ok" "$_git_sha" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
           export MUSTER_DEPLOY_STATUS="success"
           run_skill_hooks "post-deploy" "$svc"
 
@@ -1663,6 +1720,7 @@ ${_k8s_env_lines}"
           if [[ "$_has_health" == "true" ]]; then
             start_spinner "Health check: ${name}"
             local _health_ok=false
+            _perf_start HEALTH
             if remote_is_enabled "$svc"; then
               _remote_load_config "$svc"
               _remote_build_opts
@@ -1682,6 +1740,12 @@ ${_k8s_env_lines}"
                 _health_ok=true
               fi
             fi
+            _perf_stop HEALTH
+            _PERF_HEALTH_STATUS="unhealthy"
+            [[ "$_health_ok" == "true" ]] && _PERF_HEALTH_STATUS="healthy"
+            # Written once the health check is done (before any menu) so the
+            # event carries its timing
+            _deploy_ok_event
             if [[ "$_health_ok" == "true" ]]; then
               stop_spinner
               ok "${name} healthy"
@@ -1742,6 +1806,9 @@ ${_k8s_env_lines}"
               fi
             fi
           fi
+
+          [[ -z "$_PERF_HEALTH_STATUS" ]] && _PERF_HEALTH_STATUS="disabled"
+          _deploy_ok_event
 
           # After-deploy: offer log viewer, then wait for keypress
           if [[ -f "$log_file" && -t 0 ]]; then
@@ -1903,6 +1970,9 @@ ${_k8s_env_lines}"
       [[ "$_svc_result" != "deployed" || "$_svc_health" == "unhealthy" ]] && _serr=true
       _deploy_record "$svc" "$name" "${_svc_result:-failed}" "$(( $(date +%s) - _svc_t0 ))" "$_svc_health" "$_svc_log" "$_serr" \
         "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling" ""
+      if [[ "$_svc_result" == "deployed" ]]; then
+        _perf_slow_notice "$project_dir" "$svc" "$name" "$(( $(_perf_end) - ${_PERF_ATTEMPT_T0:-$(_perf_end)} ))"
+      fi
 
       # Clean up exported env vars (local deploy only)
       if ! remote_is_enabled "$svc"; then
@@ -1926,6 +1996,7 @@ ${_k8s_env_lines}"
     fi
   done
 
+  _perf_svc_end
   local _final_rc=0
   local _elapsed=$(( $(date +%s) - _deploy_t0 ))
   if [[ "$_json_mode" == "true" ]]; then

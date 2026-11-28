@@ -1207,6 +1207,10 @@ cmd_dashboard() {
         cmd_explain --last --fix
         _dashboard_pause
         ;;
+      "Insights")
+        ( source "$MUSTER_ROOT/lib/commands/insights.sh"; cmd_insights ${NEXT_STEP_SERVICE:+"$NEXT_STEP_SERVICE"} )
+        _dashboard_pause
+        ;;
       "Approve hooks")
         source "$MUSTER_ROOT/lib/commands/hooks.sh"
         cmd_hooks approve

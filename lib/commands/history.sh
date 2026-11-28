@@ -24,6 +24,14 @@ _history_log_event() {
   [[ -n "$version" ]] && extra="${extra},\"version\":$(_json_str "$version")"
   [[ -n "$image" ]] && extra="${extra},\"image\":$(_json_str "$image")"
   [[ -n "$strategy" ]] && extra="${extra},\"strategy\":$(_json_str "$strategy")"
+  [[ "${_HISTORY_SNAPSHOT:-}" == "1" ]] && extra="${extra},\"snapshot\":true"
+  # Phase timing for the service being deployed (lib/core/perf.sh): duration,
+  # exit_code, phases, cache, rollout_steps — additive, deploy events only
+  if [[ "$action" == "deploy" && "${_PERF_ON:-false}" == "true" ]] && declare -F _perf_event_json >/dev/null 2>&1; then
+    _PERF_END=$(date +%s)
+    extra="${extra}$(_perf_event_json "$status")"
+    _PERF_PREFLIGHT_USED=true   # only the run's first service carries preflight
+  fi
   printf '{"ts":"%s","service":%s,"action":%s,"status":%s,"commit":%s%s}\n' \
     "$ts" "$(_json_str "$svc")" "$(_json_str "$action")" "$(_json_str "$status")" "$(_json_str "$commit")" "$extra" \
     >> "${log_dir}/deploy-events.log"
@@ -102,6 +110,7 @@ cmd_history() {
   local commits=()
   local sources=()
   local versions=() images=() strategies=()
+  local perfs=()   # ,"duration":…,"phases":{…} — additive fields (JSON only)
 
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
@@ -110,12 +119,13 @@ cmd_history() {
 
     local commit=""
 
-    local source="" version="" image="" strategy=""
+    local source="" version="" image="" strategy="" perf=""
 
     if [[ "$line" == "{"* ]]; then
       # NDJSON format
       local _parsed
-      _parsed=$(printf '%s' "$line" | jq -r '[.ts,.service,.action,.status,.commit // "",.source // "",.version // "",.image // "",.strategy // ""] | join("|")' 2>/dev/null) || continue
+      _parsed=$(printf '%s' "$line" | jq -r '[.ts,.service,.action,.status,.commit // "",.source // "",.version // "",.image // "",.strategy // "",
+        ({duration, exit_code, phases, cache} | with_entries(select(.value != null)) | tojson)] | join("|")' 2>/dev/null) || continue
       [[ -z "$_parsed" ]] && continue
       ts="${_parsed%%|*}"; local _r="${_parsed#*|}"
       svc="${_r%%|*}"; _r="${_r#*|}"
@@ -124,7 +134,8 @@ cmd_history() {
       commit="${_r%%|*}"; _r="${_r#*|}"
       source="${_r%%|*}"; _r="${_r#*|}"
       version="${_r%%|*}"; _r="${_r#*|}"
-      image="${_r%%|*}"; strategy="${_r#*|}"
+      image="${_r%%|*}"; _r="${_r#*|}"
+      strategy="${_r%%|*}"; perf="${_r#*|}"
     elif [[ "$line" == *"|"* ]]; then
       # Legacy pipe-delimited: YYYY-MM-DD HH:MM:SS|service|action|status[|commit]
       ts="${line%%|*}"
@@ -169,6 +180,7 @@ cmd_history() {
     versions[${#versions[@]}]="$version"
     images[${#images[@]}]="$image"
     strategies[${#strategies[@]}]="$strategy"
+    perfs[${#perfs[@]}]="$perf"
   done < "$log_file"
 
   local count=${#timestamps[@]}
@@ -207,10 +219,14 @@ cmd_history() {
       local _jst="${statuses[$i]}"
       local _jcm="${commits[$i]}"
       local _jsrc="${sources[$i]:-}"
-      printf '{"timestamp":%s,"service":%s,"action":%s,"status":%s,"commit":%s,"source":%s,"version":%s,"image":%s,"strategy":%s}' \
+      # duration/exit_code/phases/cache when the event recorded them (else null)
+      local _jperf="${perfs[$i]:-}" _jpx='{}'
+      [[ "$_jperf" == "{"*"}" ]] && _jpx="$_jperf"
+      printf '{"timestamp":%s,"service":%s,"action":%s,"status":%s,"commit":%s,"source":%s,"version":%s,"image":%s,"strategy":%s,%s}' \
         "$(_json_str "$_jts")" "$(_json_str "$_jsvc")" "$(_json_str "$_jact")" "$(_json_str "$_jst")" \
         "$(_json_str "$_jcm")" "$(_json_str "${_jsrc:-local}")" "$(_json_str_or_null "${versions[$i]:-}")" \
-        "$(_json_str_or_null "${images[$i]:-}")" "$(_json_str_or_null "${strategies[$i]:-}")"
+        "$(_json_str_or_null "${images[$i]:-}")" "$(_json_str_or_null "${strategies[$i]:-}")" \
+        "$(printf '%s' "$_jpx" | jq -c '{duration: (.duration // null), exit_code: (.exit_code // null), phases: (.phases // null), cache: (.cache // null)}' 2>/dev/null | sed 's/^{//; s/}$//' || printf '"duration":null,"exit_code":null,"phases":null,"cache":null')"
     done
     printf ']\n'
     return 0

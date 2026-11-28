@@ -12,7 +12,7 @@ source "$SCRIPT_DIR/test_helpers.sh"
 command -v jq >/dev/null 2>&1 || { echo "  (skipped: needs jq)"; exit 0; }
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 REAL_PATH="$PATH"
 export HOME="$TMP/home" MUSTER_NO_VERIFY=true NO_COLOR=1 MUSTER_APPROVE_HOOKS=1
 unset MUSTER_ENV MUSTER_ENV_KEY MUSTER_FLAGS_FILE MUSTER_ENV_ROOT

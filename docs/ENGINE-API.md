@@ -39,6 +39,7 @@ CI drive muster through these commands; this page is the contract. Tests:
 | `setup --scan --dry-run --json [--path P] [--stack S] [--namespace N]` | read | document |
 | `status --json` | read | document |
 | `history --json [--all] [service]` | read | array |
+| `insights --json [service] [--days N]` | read | document |
 | `doctor --json` | read | document |
 | `hooks --json` / `hooks <svc> --json` / `hooks <svc> <hook> --json` | read | document |
 | `hooks status --json` | read | document |
@@ -186,6 +187,107 @@ Array, oldest first (last 20 unless `--all`):
 `version`, `image`, `strategy` (added in 0.8) are null for entries written
 before them or when unknown.
 
+Every entry also has `duration`, `exit_code`, `phases` and `cache` (added
+in 0.9; null unless the deploy recorded timing, see
+[Deploy timing fields](#deploy-timing-fields)):
+
+```json
+{"timestamp": "2026-11-28 10:15:40", "service": "api", "action": "deploy", "status": "ok", "commit": "4f2a9c1", "source": "local",
+  "version": "4f2a9c1", "image": null, "strategy": "rolling", "duration": 95, "exit_code": 0,
+  "phases": {"preflight": 2, "git_pull": 3, "hook": 70, "build": 40, "health": 5, "total": 95},
+  "cache": {"steps": 12, "cached": 10, "ratio": 0.83, "context_bytes": 2340000, "buildkit": true, "build_source": "log"}}
+```
+
+## Deploy timing fields
+
+Since 0.9 every `deploy` event a deploy writes to
+`.muster/logs/deploy-events.log` carries additive timing fields (older
+lines and fleet/group events don't; readers must treat every field as
+optional). Written by `lib/core/perf.sh`; consumed by `muster insights`
+and the Fleet Cloud activity reporter.
+
+```json
+{"ts":"2026-11-28 10:15:40","service":"api","action":"deploy","status":"ok","commit":"4f2a9c1","version":"4f2a9c1","strategy":"rolling",
+ "run_id":"20261128T101405-4242","duration":95,"exit_code":0,"health":"healthy",
+ "phases":{"preflight":2,"git_pull":3,"hook":70,"build":40,"image_pull":12,"rollout_wait":15,"health":5,"total":95},
+ "cache":{"steps":12,"cached":10,"ratio":0.83,"context_bytes":2340000,"buildkit":true,"build_source":"log"}}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `run_id` | Same for every service of one `muster deploy` run |
+| `duration` | Seconds for this attempt (git pull → health check); excludes prompts/menus after it |
+| `exit_code` | Deploy hook exit code (124 = timeout, 130 = cancelled) |
+| `health` | `healthy`, `unhealthy` or `disabled` (rolling deploys) |
+| `failed_phase` | On `failed`: `hook`, `rollout` or `blocked` (security gate) |
+| `phases.preflight` | Preflight checks (first service of a run only) |
+| `phases.git_pull` | Auto `git pull` before the hook |
+| `phases.hook` | The deploy hook, wall time |
+| `phases.build` | Docker build time parsed from the hook log (BuildKit `#N DONE Xs`, uncached steps); with the legacy builder the whole hook (`cache.build_source: "hook"`). Part of `hook` |
+| `phases.image_pull` | kubelet `Successfully pulled image … in Xs` lines in the log. Part of `hook` |
+| `phases.rollout_wait` | Last `N/M pods ready (Xs)` of the k8s templates' rollout wait. Part of `hook` |
+| `phases.rollout` | Blue-green/canary engine time (scale, gates, bakes, traffic), excluding the hook |
+| `phases.health` | Post-deploy health check (rolling) |
+| `phases.total` | Same as `duration` |
+| `cache.steps` / `cache.cached` / `cache.ratio` | Docker build steps, cache hits (`CACHED` / `Using cache`) and their ratio |
+| `cache.context_bytes` | Largest build context sent (`transferring context` / `Sending build context`) |
+| `cache.buildkit` | `false` when the log shows the legacy builder |
+| `rollout_steps` | Blue-green/canary: `[{"step","weight","status","seconds"}]`, one per step boundary |
+
+Rollout stable-version snapshots written at the start of a blue-green/canary
+deploy (`action: "rollback"`) carry `"snapshot": true`.
+
+## insights --json
+
+`insights --json [service] [--days N]` (default 30 days; the previous
+period of the same length is used for trends). One document:
+
+```json
+{"project": "shop", "generated_at": "2026-11-28 10:20:00", "days": 30, "service_filter": null,
+ "window": {"from": "2026-10-29 10:20:00", "to": "2026-11-28 10:20:00"},
+ "summary": {"deploys": 61, "ok": 57, "failed": 4, "success_rate": 0.93, "total_seconds": 8428, "timed": 61,
+   "median_seconds": 135, "previous": {"deploys": 20, "total_seconds": 1980, "median_seconds": 99},
+   "fastest": {"service": "redis", "median_seconds": 14}, "slowest": {"service": "payments", "median_seconds": 720},
+   "rollbacks": 1, "weekly": [{"start": "2026-10-31", "deploys": 12, "seconds": 1460}]},
+ "services": [
+   {"service": "api", "deploys": 20, "ok": 20, "failed": 0, "cancelled": 0, "success_rate": 1, "timed": 20,
+    "median_seconds": 134, "p95_seconds": 135, "mean_seconds": 120, "previous_median_seconds": 99, "previous_deploys": 20,
+    "trend_pct": 35, "durations": [100, 98, 135],
+    "phases": {"preflight": 1, "git_pull": 3, "build": 77, "rollout_wait": 0, "deploy": 24, "rollout": 0, "health": 11},
+    "previous_phases": {"…": 0}, "slowest_phase": {"name": "build", "seconds": 77, "share": 0.66},
+    "image_pull_seconds": null, "mttr_seconds": null, "incidents": 0, "rollbacks": 0, "rollback_rate": 0,
+    "per_week": 4.7, "per_month": 20, "unchanged": 0,
+    "cache": {"samples": 10, "ratio": 0.17, "context_bytes": 180000000, "legacy_builder": false, "build_source": "log"},
+    "failed_phases": [], "canary": {"deploys": 0, "bake_seconds": null, "aborted": 0}, "last_deploy": "2026-11-27 18:02:11"}],
+ "suggestions": [
+   {"id": "docker_cache_miss", "service": "api", "title": "api: Dockerfile copies all source before installing dependencies",
+    "why": "Only 17% of build steps hit the layer cache over 10 builds (avg build 1m35s). …",
+    "savings_per_deploy_seconds": 47, "savings_per_month_seconds": 946,
+    "fix": {"label": "Copy the dependency manifests and install before COPY . . in Dockerfile", "command": null,
+            "snippet": "COPY package.json package-lock.json ./\nRUN npm ci\nCOPY . ."},
+    "auto_fix": null}]}
+```
+
+- All durations are whole seconds; null when there is no data (`trend_pct`
+  needs 2+ timed deploys in both periods).
+- `services[].phases` are averages over successful timed deploys, split
+  into non-overlapping segments for a stacked bar: `deploy` is the hook
+  minus `build` and `rollout_wait`.
+- `durations`: the last 24 successful deploy durations, oldest first.
+- `mttr_seconds`: mean time from the first failure of a streak to the next
+  successful deploy, real rollback, promote or abort.
+- `rollbacks` / `rollback_rate`: real rollbacks and aborts (rollout
+  snapshots excluded) per deploy.
+- `unchanged`: successful deploys that shipped the same commit as the
+  successful deploy before them.
+- `suggestions` are ranked by `savings_per_month_seconds` (estimated:
+  saving per deploy × deploys per month at the current rate). `id` is one
+  of the rules in [docs/insights.md](insights.md). `fix.command` is a
+  command to run, `fix.snippet` text to paste (newline-separated).
+  `auto_fix: "dockerignore"` means `muster insights --fix` can apply it.
+- Fleet (`fleet:<machine>`) events are not included.
+- Errors: `{"error":"unknown_service","service":…}`, `{"error":"insights_failed"}` (exit 1).
+
 ## doctor --json
 
 ```json
@@ -302,7 +404,8 @@ without `k8s.deployment`).
  "duration":42,"exit_code":1,"stopped_early":true,
  "services":[
    {"service":"api","name":"API Server","result":"deployed","duration":30,"health":"healthy","log_file":"…/api-deploy-20261126-134005.log",
-    "version":"4f2a9c1","image":"registry.acme.dev/api:latest","strategy":"rolling","rollout_state":null},
+    "version":"4f2a9c1","image":"registry.acme.dev/api:latest","strategy":"rolling","rollout_state":null,
+    "phases":{"preflight":1,"hook":24,"build":15,"health":4,"total":30}},
    {"service":"web","name":"Web","result":"failed","duration":12,"health":"-","log_file":"…"},
    {"service":"worker","name":"Worker","result":"not_run","duration":0,"health":"-","log_file":""}]}
 ```
@@ -314,7 +417,9 @@ gates and restored stable is `rolled back` (an error).
 `health`: `healthy`, `unhealthy`, `disabled`, `-`.
 Per-service `version`, `image`, `strategy`, `rollout_state` and the top-level
 `paused` count were added in 0.8 (`image` needs a local kubectl; null
-otherwise).
+otherwise). Per-service `phases` (0.9) is the same object as in the events
+log ([Deploy timing fields](#deploy-timing-fields)), or null for services
+that didn't run.
 
 Flags:
 
