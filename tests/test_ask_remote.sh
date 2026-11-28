@@ -65,7 +65,7 @@ printf 'tunnel %s %s %s\n' "$sub" "$agent" "$cmd" >> "$CALLS"
 case "$cmd" in
   "muster status --json --no-verify")
     [[ -n "${STATUS_FAIL:-}" ]] && { echo "Error: agent edge-agent not connected"; exit 1; }
-    printf '{"project":"shop","muster_version":"0.7.3","services":{"web":{"status":"healthy"},"pond":{"status":"unhealthy","detail":"DB_PASSWORD=hunter2hunter2"}}}\n' ;;
+    printf '{"project":"shop","muster_version":"0.7.3","services":{"web":{"status":"healthy","version":"v2","strategy":"canary","rollout":{"state":"paused","weight":25}},"pond":{"status":"unhealthy","detail":"DB_PASSWORD=hunter2hunter2"}}}\n' ;;
   "muster logs web --tail 20 --no-verify")
     printf 'web log line\nusing ghp_abcdefghijklmnopqrstuvwxyz0123456789\n' ;;
   "muster logs web --tail 80 --no-verify")
@@ -94,7 +94,10 @@ done
 printf 'ssh %s %s\n' "$host" "$cmd" >> "$CALLS"
 case "$cmd" in
   "echo ok") echo ok ;;
-  *"muster status --json"*) printf '{"project":"box-app","services":{"api":{"status":"healthy"}}}\n' ;;
+  *"muster status --json"*) printf '{"project":"box-app","services":{"web":{"status":"healthy"},"api":{"status":"healthy"}}}\n' ;;
+  *"muster rollout status web --json"*) printf 'preamble\n{"project":"box-app","checked_at":"x","services":{"web":{"state":"paused","strategy":"canary","weight":25}}}\n' ;;
+  *"muster promote web --json --to 50"*) printf '{"event":"done","service":"web","action":"promote","status":"paused","rollout_state":"paused","exit_code":0}\n' ;;
+  *"muster abort web --json"*) printf '{"event":"done","service":"web","action":"abort","status":"aborted","rollout_state":"aborted","exit_code":0}\n' ;;
   *) exit 1 ;;
 esac
 STUB
@@ -228,6 +231,37 @@ out=$("$M" ask --server box --yes --read-only "hi" </dev/null 2>&1) && rc=0 || r
 _test "status over SSH with the paired token" grep -q "ssh deploy@10.0.0.9 cd /srv/app && MUSTER_TOKEN=boxtok muster status --json" "$CALLS"
 _test_eq "context transport ssh" "box|ssh" "$(jq -r 'select(.path == "/api/assist/sessions") | .body.context.remote | "\(.server)|\(.transport)"' "$LOG")"
 _test_eq "consent stored per server" "true|true" "$(jq -r '"\(.servers.edge.consent)|\(.servers.box.consent)"' "$SF")"
+
+echo "  Rollout tools: Fleet Cloud server"
+start_server remoteroll
+out=$("$M" ask --server edge --allow-actions "review the rollout" </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "exits 0" "0" "$rc"
+session=$(jq -c 'select(.path == "/api/assist/sessions") | .body' "$LOG")
+_test_contains "cloud context lists promote/abort as unavailable" "muster_promote muster_abort" "$(printf '%s' "$session" | jq -r '.context.remote.unavailable_tools | join(" ")')"
+res=$(jq -c 'select(.body.tool_results) | .body.tool_results' "$LOG" | sed -n 1p)
+_test_eq "rollout status on cloud is read from status --json" "paused|v2" "$(_r ro1 | jq -r '"\(.services.web.rollout.state)|\(.services.web.version)"')"
+_test_eq "cloud rollout status filtered to the service" "web" "$(_r ro1 | jq -r '.services | keys | join(",")')"
+_test_contains "cloud rollout status says where it came from" "Fleet Cloud" "$(_r ro1 | jq -r .source)"
+_test_not_contains "no rollout command sent to the cloud agent" "muster rollout" "$(cat "$CALLS")"
+r2=$(jq -c 'select(.body.tool_results) | .body.tool_results' "$LOG" | sed -n 2p)
+_test_contains "promote unavailable on cloud servers" "not available for remote servers yet" "$(printf '%s' "$r2" | jq -r '.[] | select(.tool_use_id == "pa1") | .content')"
+_test_contains "abort unavailable on cloud servers" "not available for remote servers yet" "$(printf '%s' "$r2" | jq -r '.[] | select(.tool_use_id == "pa2") | .content')"
+_test_not_contains "promote/abort never sent to the agent" "muster promote" "$(cat "$CALLS")"
+
+echo "  Rollout tools: SSH server"
+start_server remoteroll
+out=$("$M" ask --server box --yes "review the rollout" </dev/null 2>&1) && rc=0 || rc=$?
+res=$(jq -c 'select(.body.tool_results) | .body.tool_results' "$LOG" | sed -n 1p)
+_test_eq "rollout status runs on the server over SSH" "paused" "$(_r ro1 | jq -r .services.web.state)"
+_test "with the paired token" grep -q "MUSTER_TOKEN=boxtok muster rollout status web --json" "$CALLS"
+_test_not_contains "promote not run without approval" "muster promote" "$(cat "$CALLS")"
+start_server remoteroll
+out=$("$M" ask --server box --allow-actions "review the rollout" </dev/null 2>&1) && rc=0 || rc=$?
+r2=$(jq -c 'select(.body.tool_results) | .body.tool_results' "$LOG" | sed -n 2p)
+_test "approved promote ran on the server" grep -q "muster promote web --json --to 50" "$CALLS"
+_test "approved abort ran on the server" grep -q "muster abort web --json" "$CALLS"
+_test_contains "promote result sent back" '"action":"promote"' "$(printf '%s' "$r2" | jq -r '.[] | select(.tool_use_id == "pa1") | .content')"
+_test_eq "approved promote/abort not errors" "false,false" "$(printf '%s' "$r2" | jq -r '[.[] | select(.tool_use_id == "pa1" or .tool_use_id == "pa2") | .is_error | tostring] | join(",")')"
 
 echo "  fleet history"
 out=$(MUSTER_TOKEN="" "$M" fleet history edge web 2>&1) && rc=0 || rc=$?

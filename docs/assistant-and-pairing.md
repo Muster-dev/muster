@@ -14,7 +14,7 @@ Paid AI assistant for troubleshooting and actions. Server: `https://cloud.getmus
 ## Endpoints
 `POST /api/assist/sessions` body `{"project": "acme-store", "context": {...}}` → `201 {"session_id","plan","remaining_sessions"}`.
   `context` (all optional, already redacted by the client): `{muster_version, os, stack, services:[...], failure: {service, exit_code, log_tail:[...], diagnosis:{...}}}`.
-  Remote sessions (`muster ask --server <name>`) send instead `{muster_version, os, surface: "cli", services:[...], remote: {server, transport: "cloud"|"ssh", mode: "muster", muster_version, unavailable_tools:[...]}, note}` — `project` is the server's project name (or the server name). The tools are the same; they run on that server, and `unavailable_tools` (`read_config`, `read_hook`, `muster_doctor`, `propose_hook_edit`) return an error result.
+  Remote sessions (`muster ask --server <name>`) send instead `{muster_version, os, surface: "cli", services:[...], remote: {server, transport: "cloud"|"ssh", mode: "muster", muster_version, unavailable_tools:[...]}, note}` — `project` is the server's project name (or the server name). The tools are the same; they run on that server, and `unavailable_tools` (`read_config`, `read_hook`, `muster_doctor`, `propose_hook_edit`, plus `muster_promote` and `muster_abort` on Fleet Cloud servers) return an error result.
 
 `POST /api/assist/sessions/{id}/turns` (streams `text/event-stream`) body is ONE of:
   - `{"message": "why did api fail?"}` — a user message
@@ -40,13 +40,45 @@ read (auto-run, no approval):
 - `muster_hooks_status` {} → `muster hooks status --json`
 - `read_config` {} → muster.json (credentials sections and env values stripped)
 - `read_hook` {service, hook: deploy|health|rollback|logs|cleanup} → hook file contents (redacted)
+- `muster_rollout_status` {service?} → `muster rollout status [svc] --json` (muster 0.8+): versions, replicas, traffic share, rollout state/step/next gate/last analysis
 action (always require explicit user approval in the client; the server never assumes approval):
 - `muster_deploy` {services?: [...], dry_run?: bool}  (dry_run=true is classified read)
 - `muster_rollback` {service}
 - `muster_restart` {service}
+- `muster_promote` {service, to?: integer 1-100, full?: boolean} → `muster promote <svc> --json [--to N | --full]` (NDJSON rollout events + final `done`). `to` and `full` are mutually exclusive; neither = the next step.
+- `muster_abort` {service} → `muster abort <svc> --json` (100% traffic back to stable)
 - `propose_hook_edit` {service, hook, new_content, reason} → client shows a unified diff; applies only on approval; then the hook needs `muster hooks approve` as usual (client does this only with the same approval)
 
 Clients must reject unknown tools, and must re-validate every input (service names must exist in muster.json; no shell metacharacters).
+
+### Rollout tools — schemas for the hosted tool definitions (dashboard `tools.ts`)
+
+The CLI client (muster 0.8, `lib/commands/ask.sh`) implements exactly these. The client decides read vs action itself: `muster_rollout_status` always runs as read; `muster_promote` and `muster_abort` always need approval, whatever `kind` the server sends.
+
+```json
+[
+  {"name": "muster_rollout_status",
+   "description": "Rollout state of one or every service: versions, images, replicas, traffic share, and for a blue-green/canary rollout its state (progressing, paused, awaiting_promotion, degraded), step, next gate and last analysis.",
+   "input_schema": {"type": "object", "additionalProperties": false,
+     "properties": {"service": {"type": "string", "description": "Service key (default: all services)"}}}},
+  {"name": "muster_promote",
+   "description": "Continue a paused blue-green or canary rollout: next canary step, a given weight (to), or 100% (full); or switch blue-green traffic. Shifts production traffic; always needs the user's approval.",
+   "input_schema": {"type": "object", "additionalProperties": false, "required": ["service"],
+     "properties": {"service": {"type": "string"},
+                    "to": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Canary: go to this weight and pause"},
+                    "full": {"type": "boolean", "description": "Go straight to 100%"}}}},
+  {"name": "muster_abort",
+   "description": "Abort a blue-green or canary rollout: 100% of traffic back to the stable version, candidate scaled to 0. Always needs the user's approval.",
+   "input_schema": {"type": "object", "additionalProperties": false, "required": ["service"],
+     "properties": {"service": {"type": "string"}}}}
+]
+```
+
+Client-side validation: `service` must exist (for `muster_rollout_status` it may be omitted); `to` must be a whole number 1–100 (a digits-only string is accepted and converted); `to` together with `full: true` is refused; any string with shell metacharacters is refused. Rejections come back as `is_error: true` results with the reason. Results are the redacted command output (JSON document for status, NDJSON lines for promote/abort; a failure such as `{"error":"no_rollout"}` or `not_kubernetes` is an `is_error: true` result).
+
+Remote sessions (`--server`):
+- SSH muster-mode servers: all three run there (`muster rollout status|promote|abort … --json` with the paired token), promote/abort after approval.
+- Fleet Cloud servers: the agent's default allowlist (`muster deploy|status|rollback|logs`) has no `rollout`/`promote`/`abort`. `muster_rollout_status` is answered from `muster status --json` (which embeds `version`, `image`, `strategy`, `rollout` per service; the result has `"source": "status --json (Fleet Cloud: …)"`). `muster_promote` / `muster_abort` return `is_error: true` "… is not available for remote servers yet …" without asking for approval, and the session context lists them in `remote.unavailable_tools`. Adding `muster promote`/`muster abort`/`muster rollout` to the agent allowlist (muster-fleet-cloud) would lift this.
 
 ## Redaction (client side, before anything leaves the machine; server re-applies)
 Mask: values of keys matching /(pass(word)?|secret|token|api[_-]?key|private[_-]?key|credential|auth)/i in env/JSON/YAML/`KEY=VALUE`; bearer tokens; `mst_*` tokens; AWS keys (AKIA…), GitHub tokens (ghp_/gho_/github_pat_), Slack/Discord webhooks, JWTs, PEM blocks, URLs with user:pass@; anything from `.env`. Replace with `‹redacted›`.

@@ -11,7 +11,7 @@ _mcp_cmd_usage() {
   echo ""
   echo "Commands:"
   echo "  install <client>   Print the MCP config for a client (claude, claude-desktop, cursor, vscode)"
-  echo "      --allow-actions  Enable deploy/rollback/restart tools (default: read-only)"
+  echo "      --allow-actions  Enable deploy/rollback/restart/promote/abort/flag tools (default: read-only)"
   echo "      --project DIR    Project the server attaches to (default: this project)"
   echo "      --write          Merge it into the client's config file (shows the diff first)"
   echo "      --yes            Write without asking (needed without a TTY)"
@@ -138,7 +138,7 @@ _mcp_cmd_install() {
     if [[ "$allow" == "true" ]]; then
       printf '  %bActions enabled:%b the client can deploy, roll back and restart (hook approvals still apply).\n' "$YELLOW" "$RESET"
     else
-      printf '  %bRead-only.%b Add --allow-actions to enable deploy/rollback/restart tools.\n' "$DIM" "$RESET"
+      printf '  %bRead-only.%b Add --allow-actions to enable deploy/rollback/restart/promote/abort/flag_set tools.\n' "$DIM" "$RESET"
     fi
     printf '  %bWrite it for you: muster mcp install %s%s --write%b\n\n' "$DIM" "$client" "$([[ "$allow" == "true" ]] && echo " --allow-actions")" "$RESET"
     return 0
@@ -219,6 +219,7 @@ _mcp_cmd_tools() {
     while IFS=$'\t' read -r n k t; do
       printf '  %-16s %-22s %s\n' "$n" "$k" "$t"
     done
+  printf '\n  %bAction tools need --allow-actions, except flag_set with local=true (this machine only).%b\n' "$DIM" "$RESET"
 }
 
 # Start the server, send a handshake, and check the answers

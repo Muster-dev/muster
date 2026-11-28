@@ -1059,6 +1059,35 @@ cmd_dashboard() {
         cmd_doctor --fix
         _dashboard_pause
         ;;
+      "Rollout: promote or abort")
+        local _ro_svc="$NEXT_STEP_SERVICE"
+        if [[ -n "$_ro_svc" ]]; then
+          menu_select "${_ro_svc}: ${NEXT_STEP_TEXT%% — *}" "Promote (muster promote ${_ro_svc})" "Promote to 100% (muster promote ${_ro_svc} --full)" "Abort (muster abort ${_ro_svc})" "Back"
+          # Subshells: promote/abort install their own traps and locks
+          case "$MENU_RESULT" in
+            "Promote (muster promote"*) ( source "$MUSTER_ROOT/lib/commands/rollout.sh"; cmd_promote "$_ro_svc" ) ;;
+            "Promote to 100%"*) ( source "$MUSTER_ROOT/lib/commands/rollout.sh"; cmd_promote "$_ro_svc" --full ) ;;
+            "Abort"*) ( source "$MUSTER_ROOT/lib/commands/rollout.sh"; cmd_abort "$_ro_svc" ) ;;
+          esac
+          [[ "$MENU_RESULT" == "Back" || "$MENU_RESULT" == "__back__" ]] || _dashboard_pause
+        fi
+        ;;
+      "Fix env")
+        ( source "$MUSTER_ROOT/lib/commands/env.sh"; cmd_env check )
+        if [[ -n "$NEXT_STEP_CMD" && "$NEXT_STEP_CMD" == "muster env set "* && -t 0 ]]; then
+          printf '  Run %b%s%b now? [y/N] ' "$BOLD" "$NEXT_STEP_CMD" "$RESET"
+          local _fe_ans=""
+          IFS= read -r _fe_ans || _fe_ans=""
+          if [[ "$_fe_ans" =~ ^[Yy] ]]; then
+            local _fe_args=()
+            read -r -a _fe_args <<<"${NEXT_STEP_CMD#muster env }"
+            ( source "$MUSTER_ROOT/lib/commands/env.sh"; cmd_env "${_fe_args[@]}" )
+          fi
+        elif [[ -n "$NEXT_STEP_CMD" ]]; then
+          printf '  %bFix: %s%b\n' "$DIM" "$NEXT_STEP_CMD" "$RESET"
+        fi
+        _dashboard_pause
+        ;;
       "Cancel fleet deploy")
         local _cancel_file="${project_dir}/.muster/.fleet_deploying"
         if [[ -f "$_cancel_file" ]]; then

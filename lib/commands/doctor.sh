@@ -1180,6 +1180,42 @@ $(cat "$_hf" 2>/dev/null)"
 
   _doc_run_category "Deploy Readiness" "Checking deploy readiness..." _doc_cat_readiness
 
+  # ════════════════════════════════════════════════
+  # Category 8: Environment (muster env check; only when a store exists)
+  # ════════════════════════════════════════════════
+  source "$MUSTER_ROOT/lib/core/env_check.sh"
+  _doc_cat_env() {
+    local _ec _env _n _i _code _key _msg _fix
+    _ec=$(_env_check_json "$project_dir" 2>/dev/null) || {
+      _doc_warn "Couldn't run muster env check" "muster env check"
+      return 0
+    }
+    _env=$(printf '%s' "$_ec" | jq -r '.env // "local"')
+    _n=$(printf '%s' "$_ec" | jq -r '.errors | length')
+    _i=0
+    while (( _i < _n )); do
+      IFS=$'\x1f' read -r _code _key _msg <<<"$(printf '%s' "$_ec" | jq -r --argjson i "$_i" '.errors[$i] | [.code, (.key // ""), .message] | join("\u001f")')"
+      _fix=$(_env_check_fix "$_code" "$_key" "$_env")
+      _doc_fail "env ${_env}: ${_msg}"
+      [[ -n "$_fix" ]] && _doc_detail "Fix: ${_fix}"
+      _i=$(( _i + 1 ))
+    done
+    while IFS=$'\x1f' read -r _code _msg; do
+      [[ -z "$_code" ]] && continue
+      _doc_warn "env ${_env}: ${_msg}"
+    done < <(printf '%s' "$_ec" | jq -r '.warnings[]? | [.code, .message] | join("\u001f")')
+    if [[ "$_n" == "0" ]]; then
+      if [[ "$(printf '%s' "$_ec" | jq -r '.decrypted')" == "true" ]]; then
+        _doc_pass "env ${_env} is valid (secrets decrypted, MAC verified)"
+      else
+        _doc_pass "env ${_env} is valid"
+      fi
+    fi
+  }
+  if _env_check_present "$project_dir"; then
+    _doc_run_category "Environment" "Checking muster env..." _doc_cat_env
+  fi
+
   if [[ "$_json_mode" == "false" && "$MUSTER_MINIMAL" != "true" ]]; then
     _doc_print_groups
   fi

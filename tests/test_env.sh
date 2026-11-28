@@ -61,6 +61,35 @@ _test_eq "nothing stored in plaintext" "null" "$(jq '.values.API_TOKEN' .muster/
 _test_contains ".gitignore covers .env" ".env" "$(cat .gitignore)"
 _test_contains ".gitignore covers overrides" ".muster/env/local.override.json" "$(cat .gitignore)"
 
+echo "  Dashboard Next step and doctor"
+NSD="$TMP/nextstep"
+mkdir -p "$NSD" && cd "$NSD" && git init -q
+printf '{"project":"ns","services":{"api":{"name":"API","health":{"enabled":false}}},"deploy_order":["api"]}\n' > muster.json
+PATH="$NOCRYPT_PATH" MUSTER_CRYPT_BIN= "$M" env init --no-guard >/dev/null 2>&1
+jq '.keys.API_URL = {"type": "string", "required": true, "format": "url"}' muster.env.schema.json > s.tmp && mv s.tmp muster.env.schema.json
+_ns() { ( PATH="$NOCRYPT_PATH" MUSTER_CRYPT_BIN=; source "$MUSTER_ROOT/lib/core/nextstep.sh"; CONFIG_FILE="$NSD/muster.json"; _next_step "$NSD"; printf '%s|%s|%s|%s' "$NEXT_STEP_KIND" "$NEXT_STEP_ACTION" "$NEXT_STEP_CMD" "$NEXT_STEP_TEXT" ); }
+ns=$(_ns)
+_test_contains "failing env check → Next step env" "env|Fix env|muster env set API_URL|" "$ns"
+_test_contains "names the env and the problem" "env check failed for local: API_URL is required" "$ns"
+_test_file_exists "env check result cached for the dashboard" "$NSD/.muster/logs/.env_check.local.json"
+out=$(PATH="$NOCRYPT_PATH" MUSTER_CRYPT_BIN= "$M" --minimal doctor 2>&1) || true
+_test_contains "doctor: env check failure" "FAIL: env local: API_URL is required in local but not set" "$out"
+sleep 1
+PATH="$NOCRYPT_PATH" MUSTER_CRYPT_BIN= "$M" env set API_URL=https://api.example.test >/dev/null 2>&1
+ns=$(_ns)
+_test_not_contains "fixed env → no env Next step (cache invalidated)" "env|Fix env" "$ns"
+out=$(PATH="$NOCRYPT_PATH" MUSTER_CRYPT_BIN= "$M" --minimal doctor 2>&1) || true
+_test_contains "doctor: env passes once fixed" "PASS: env local is valid" "$out"
+out=$(cd "$TMP" && mkdir -p nostore && cd nostore && printf '{"project":"x","services":{}}\n' > muster.json && "$M" --minimal doctor 2>&1) || true
+_test_not_contains "doctor: no env check without a store" "env local" "$out"
+out=$(PATH="$NOCRYPT_PATH" "$M" flag set beta on --json 2>/dev/null)
+_test_eq "flag set --json document" "true|local|beta|true|false" "$(printf '%s' "$out" | jq -r '"\(.ok)|\(.env)|\(.name)|\(.value)|\(.local)"')"
+out=$(PATH="$NOCRYPT_PATH" "$M" flag set ratio --json -- -0.5 2>/dev/null)
+_test_eq "flag set -- VALUE starting with -" "-0.5" "$(printf '%s' "$out" | jq -r .value)"
+err=$(PATH="$NOCRYPT_PATH" "$M" flag set "bad name" on --json 2>&1 >/dev/null) && rc=0 || rc=$?
+_test_eq "flag set --json error on stderr" "1|flag_set_failed" "$rc|$(printf '%s' "$err" | jq -r .error)"
+cd "$TMP/plain"
+
 if [[ -z "$CRYPT" ]]; then
   echo "  (muster-crypt not available: skipping secret tests; set MUSTER_CRYPT_BIN)"
   _test_summary

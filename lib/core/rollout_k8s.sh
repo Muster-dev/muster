@@ -136,9 +136,31 @@ _ro_clean() {
 _ro_state_load() {
   local cm
   _RO_STATE=""
-  cm=$(_ro_get configmap "$_RO_CM") || return 1
+  cm=$(_ro_get configmap "$_RO_CM") || { _ro_mirror; return 1; }
   _RO_STATE=$(printf '%s' "$cm" | jq -c '.data.state // empty | fromjson' 2>/dev/null)
+  _ro_mirror
   [[ -n "$_RO_STATE" ]]
+}
+
+# Local mirror of a live rollout (.muster/logs/.rollouts/<svc>.json) so the
+# dashboard's Next step can suggest promote/abort without calling kubectl.
+# Removed once the rollout is no longer in progress. Only a hint: the
+# ConfigMap stays the source of truth.
+_ro_mirror() {
+  [[ -n "$_RO_PROJECT_DIR" && -n "$_RO_SVC" && -d "${_RO_PROJECT_DIR}/.muster" ]] || return 0
+  local dir="${_RO_PROJECT_DIR}/.muster/logs/.rollouts"
+  if ! _ro_state_active; then
+    rm -f "${dir}/${_RO_SVC}.json" 2>/dev/null
+    return 0
+  fi
+  mkdir -p "$dir" 2>/dev/null || return 0
+  printf '%s' "$_RO_STATE" | jq -c --arg s "$_RO_SVC" --argjson now "$(_ro_now)" '
+    {service: $s, state, strategy, step, total_steps, weight,
+     next_weight: (if .strategy == "canary" then (.steps[.step].weight? // 100) else 100 end),
+     candidate_version, stable_version, updated_epoch: $now}' \
+    > "${dir}/${_RO_SVC}.json.tmp" 2>/dev/null &&
+    mv "${dir}/${_RO_SVC}.json.tmp" "${dir}/${_RO_SVC}.json" 2>/dev/null
+  return 0
 }
 
 _ro_state_save() {
@@ -148,6 +170,7 @@ _ro_state_save() {
     metadata: {name: $n, namespace: $ns, labels: {"muster.dev/rollout": "true", "muster.dev/service": $svc}},
     data: {state: $st}}')
   _ro_apply "$doc" || _ro_warn "Couldn't save rollout state (ConfigMap ${_RO_CM}) — check RBAC for configmaps"
+  _ro_mirror
 }
 
 # Update the state with a jq filter and save. Usage: _ro_st_set [jq args] 'filter'

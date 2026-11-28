@@ -56,7 +56,8 @@ muster-mcp — MCP server for muster (stdio, JSON-RPC 2.0)
 Usage: muster-mcp [--project DIR] [--allow-actions] [--read-only]
 
   --project DIR     muster project to serve (default: $MUSTER_PROJECT, else cwd)
-  --allow-actions   enable deploy/rollback/restart/approve tools (deploy-scoped
+  --allow-actions   enable deploy/rollback/restart/approve/promote/abort/flag_set
+                    tools (deploy-scoped
                     token); also MUSTER_MCP_ALLOW_ACTIONS=1
   --read-only       force read-only even when MUSTER_MCP_ALLOW_ACTIONS is set
   --list-tools      print the tool definitions as JSON and exit
@@ -418,6 +419,9 @@ def ro($title; $open): {title: $title, readOnlyHint: true, destructiveHint: fals
 def act($title; $destructive; $idem): {title: $title, readOnlyHint: false, destructiveHint: $destructive, idempotentHint: $idem, openWorldHint: true};
 def events_out: out({events: {type: "array", items: {type: "object"}}, log_tail: {type: "array", items: {type: "string"}}, summary: {type: ["object", "null"]}, error: {type: ["object", "null"]}, exit_code: {type: "integer"}});
 def text_out: out({target: {type: "string"}, exit_code: {type: "integer"}, output: {type: "array", items: {type: "string"}}});
+def envname: {type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,31}$", description: "muster env environment (default: MUSTER_ENV, muster.json env.default_env, else local)"};
+def envkey: {type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]{0,127}$", description: "Config or secret key name"};
+def flagname: {type: "string", pattern: "^[A-Za-z][A-Za-z0-9_.-]{0,63}$", description: "Feature flag name"};
 [
   {name: "project_info", title: "Project info",
    description: "Summary of the muster project this server is attached to: name, root, services (name, health check, stack, remote, hooks present), deploy order, whether a fleet is configured and whether action tools are enabled. Call this first.",
@@ -478,6 +482,30 @@ def text_out: out({target: {type: "string"}, exit_code: {type: "integer"}, outpu
    inputSchema: obj({server: server, service: svc, all: {type: "boolean", default: false}}; ["server"]),
    annotations: ro("Fleet server history"; true),
    outputSchema: out({server: {type: "string"}, entries: {type: "array"}})},
+  {name: "rollout_status", title: "Rollout status",
+   description: "What each service runs: versions, images, replicas and traffic share, and for a blue-green or canary rollout its state (progressing, paused, awaiting_promotion, degraded), step, next gate and last analysis. Same as `muster rollout status [service] --json`. Read-only.",
+   inputSchema: obj({service: svc}; []), annotations: ro("Rollout status"; true),
+   outputSchema: out({project: {type: ["string", "null"]}, checked_at: {type: "string"}, services: {type: "object"}})},
+  {name: "env_list", title: "Env keys",
+   description: "Keys of a muster env environment with their type, source and whether they are secret. Names, types and sources only: values (secret or not) are never returned.",
+   inputSchema: obj({env: envname}; []), annotations: ro("Env keys"; false),
+   outputSchema: out({env: {type: "string"}, keys: {type: "array", items: {type: "object"}}})},
+  {name: "env_check", title: "Env check",
+   description: "Validate an environment like the CI gate `muster env check --json`: required keys, types, plaintext secrets, encrypted file integrity. ok=false lists the errors; values are never returned.",
+   inputSchema: obj({env: envname}; []), annotations: ro("Env check"; false),
+   outputSchema: out({ok: {type: "boolean"}, env: {type: "string"}, decrypted: {type: "boolean"}, errors: {type: "array"}, warnings: {type: "array"}})},
+  {name: "env_diff", title: "Env diff",
+   description: "Compare two environments key by key (added, removed, changed, same). Secrets are compared without returning their values (a/b are null for secrets).",
+   inputSchema: obj({a: envname, b: envname}; ["a", "b"]), annotations: ro("Env diff"; false),
+   outputSchema: out({a: {type: "string"}, b: {type: "string"}, locked: {type: "array"}, keys: {type: "array"}})},
+  {name: "env_history", title: "Env history",
+   description: "Who changed which config keys, secrets and flags, and when (newest last, at most 100 events). Secret changes carry fingerprints only.",
+   inputSchema: obj({key: envkey, env: envname}; []), annotations: ro("Env history"; false),
+   outputSchema: out({events: {type: "array", items: {type: "object"}}, total: {type: "integer"}})},
+  {name: "flag_list", title: "Feature flags",
+   description: "Feature flags of an environment: state, current variant and value, env var name (MUSTER_FLAG_*) and where the value comes from. Same as `muster flag list --json`.",
+   inputSchema: obj({env: envname}; []), annotations: ro("Feature flags"; false),
+   outputSchema: out({env: {type: "string"}, flags: {type: "array", items: {type: "object"}}})},
   {name: "deploy", title: "Deploy services",
    description: "Deploy services in deploy order, stopping at the first failure. Defaults to dry_run=true (shows the plan, runs nothing); pass dry_run=false to really deploy. Name services explicitly or pass all=true. Unapproved or changed hooks block the deploy (see hooks_status). Requires the server to run with --allow-actions.",
    inputSchema: obj({services: (svcs + {description: "Services to deploy"}), all: {type: "boolean", description: "Deploy every service (instead of naming them)"}, dry_run: {type: "boolean", default: true, description: "Preview only (default true)"}, stop_on_failure: {type: "boolean", default: true}}; []),
@@ -504,7 +532,20 @@ def text_out: out({target: {type: "string"}, exit_code: {type: "integer"}, outpu
   {name: "fleet_restart", title: "Fleet restart",
    description: "Restart services on a fleet server (default: deploy order). Restart hooks must be approved on the server. Requires --allow-actions.",
    inputSchema: obj({server: server, services: svcs}; ["server"]),
-   annotations: act("Fleet restart"; true; false), outputSchema: out({server: {type: "string"}, results: {type: "array"}})}
+   annotations: act("Fleet restart"; true; false), outputSchema: out({server: {type: "string"}, results: {type: "array"}})},
+  {name: "promote", title: "Promote a rollout",
+   description: "Continue a paused blue-green or canary rollout: the next canary step (or to=N percent, or full=true for 100%), or switch blue-green traffic to the new colour. Shifts production traffic: confirm with the user first (rollout_status shows the state). Requires --allow-actions.",
+   inputSchema: obj({service: svc, to: {type: "integer", minimum: 1, maximum: 100, description: "Canary: go to this weight and pause there"}, full: {type: "boolean", description: "Go straight to 100%"}}; ["service"]),
+   annotations: act("Promote a rollout"; true; false), outputSchema: events_out},
+  {name: "abort", title: "Abort a rollout",
+   description: "Stop a blue-green or canary rollout: 100% of traffic back to the stable version, candidate scaled to 0. Confirm with the user first. Requires --allow-actions.",
+   inputSchema: obj({service: svc}; ["service"]),
+   annotations: act("Abort a rollout"; true; true), outputSchema: events_out},
+  {name: "flag_set", title: "Set a feature flag",
+   description: "Set a feature flag in an environment (`muster flag set NAME VALUE --env E`): on/off for bool flags, a variant name, or a value. Name the env explicitly, or pass local=true for a local override on this machine only (gitignored). Changing a shared env needs --allow-actions; local overrides do not.",
+   inputSchema: obj({name: flagname, value: {type: "string", minLength: 1, maxLength: 256, description: "on/off/true/false, a variant name, or a value"}, env: envname, local: {type: "boolean", default: false, description: "Write a local override (this machine only) instead of the env file"}}; ["name", "value"]),
+   annotations: (act("Set a feature flag"; true; true) + {openWorldHint: false}),
+   outputSchema: out({ok: {type: "boolean"}, env: {type: "string"}, name: {type: "string"}, value: {}, variant: {type: "string"}, before: {}, local: {type: "boolean"}})}
 ]
 | map(. + {_action: (.annotations.readOnlyHint | not)})
 '
@@ -525,7 +566,7 @@ fi
 # Protocol goes to fd 3; anything else that reaches stdout lands on stderr
 exec 3>&1 1>&2
 
-MCP_INSTRUCTIONS="Muster deploys, checks and rolls back the services of one project (and its fleet servers). Start with project_info. Read tools (status, logs, history, explain, doctor, hooks_status, fleet_*) are safe. Action tools (deploy, rollback, restart, hooks_approve, fleet_deploy/rollback/restart) change running systems: deploy and fleet_deploy default to dry_run, and you should confirm with the user before running anything for real. Never approve hooks the user has not reviewed."
+MCP_INSTRUCTIONS="Muster deploys, checks and rolls back the services of one project (and its fleet servers). Start with project_info. Read tools (status, logs, history, explain, doctor, hooks_status, rollout_status, env_list/check/diff/history, flag_list, fleet_*) are safe and never return secret values. Action tools (deploy, rollback, restart, hooks_approve, promote, abort, flag_set, fleet_deploy/rollback/restart) change running systems: deploy and fleet_deploy default to dry_run, and you should confirm with the user before running anything for real, including promoting or aborting a rollout. Never approve hooks the user has not reviewed."
 
 # ── Small helpers used by tools ──
 
@@ -637,7 +678,7 @@ tool_project_info() {
          hooks: ($hooks[.key] // [])}],
        deploy_order: (.deploy_order // ((.services // {}) | keys)),
        fleet_configured: $fleet, actions_enabled: $allow,
-       resources: ["muster://project", "muster://config", "muster://history", "muster://fleet", "muster://services/{name}", "muster://logs/{service}"]}' "$MCP_CONFIG"
+       resources: ["muster://project", "muster://config", "muster://history", "muster://fleet", "muster://rollouts", "muster://services/{name}", "muster://logs/{service}", "muster://env/{env}"]}' "$MCP_CONFIG"
 }
 
 tool_status() {
@@ -858,6 +899,131 @@ tool_fleet_history() {
   jq -c --arg s "$server" '{server: $s, entries: .}' "$out"
 }
 
+tool_rollout_status() {
+  _mcp_need_project || return 1
+  local svc out="$REQ_DIR/o" errf="$REQ_DIR/e" rc=0
+  svc=$(_arg service)
+  [[ -n "$svc" ]] && { _mcp_check_service "$svc" || return 1; }
+  _mcp_progress "reading rollout state"
+  _mcp_muster read 120 "$out" "$errf" rollout status ${svc:+"$svc"} --json || rc=$?
+  if ! jq -e 'type == "object" and has("services")' "$out" >/dev/null 2>&1; then
+    _mcp_cmd_error "$out" "$errf" "$rc"
+    return 1
+  fi
+  jq -c . "$out"
+}
+
+# ── muster env / flags (local, not token-gated; never values) ──
+
+_mcp_need_env_store() {
+  _mcp_need_project || return 1
+  if [[ ! -f "$MCP_ROOT/muster.env.schema.json" && ! -d "$MCP_ROOT/.muster/env" ]]; then
+    jq -cn '{error: "no_env_store", message: "muster env is not set up in this project (run `muster env init` in a terminal)."}'
+    return 1
+  fi
+}
+
+# Known environments (schema list + envs with files), one per line
+_mcp_env_names() {
+  [[ -n "$MCP_ROOT" ]] || return 0
+  {
+    jq -r '.environments[]? // empty' "$MCP_ROOT/muster.env.schema.json" 2>/dev/null
+    local f b
+    for f in "$MCP_ROOT"/.muster/env/*.config.json "$MCP_ROOT"/.muster/env/*.secrets.json "$MCP_ROOT"/.muster/env/*.flags.json; do
+      [[ -f "$f" ]] || continue
+      b="${f##*/}"
+      b="${b%%.*}"
+      [[ "$b" == "base" ]] || printf '%s\n' "$b"
+    done
+  } | awk 'NF && !seen[$0]++'
+}
+
+# Run `muster env|flag …` in the project with the env root pinned.
+_mcp_env_cmd() {
+  local out="$1" errf="$2"
+  shift 2
+  MUSTER_ENV_ROOT="$MCP_ROOT" _mcp_muster read 60 "$out" "$errf" "$@"
+}
+
+# muster prints env errors as human text on stdout; make a tool error
+_mcp_env_error() {
+  local out="$1" errf="$2" rc="$3" doc
+  doc=$(_mcp_err_doc "$errf")
+  if [[ -n "$doc" ]]; then
+    printf '%s' "$doc" | jq -c --argjson rc "$rc" '. + {exit_code: $rc}'
+    return
+  fi
+  jq -cn --argjson rc "$rc" --argjson lines "$(cat "$out" "$errf" | sed "$_MCP_ANSI_RE" | grep -v '^[[:space:]]*$' | tail -n 5 | jq -R . | jq -sc .)" \
+    '{error: "command_failed", message: (if ($lines | length) > 0 then ($lines[-1] | sub("^\\s*[x!*] +"; "")) else "muster exited \($rc)" end), exit_code: $rc}'
+}
+
+tool_env_list() {
+  _mcp_need_env_store || return 1
+  local env out="$REQ_DIR/o" errf="$REQ_DIR/e" rc=0
+  env=$(_arg env)
+  # never --show-values; keep names, types and sources only
+  _mcp_env_cmd "$out" "$errf" env list ${env:+--env "$env"} --json || rc=$?
+  if ! jq -e 'type == "object" and has("keys")' "$out" >/dev/null 2>&1; then
+    _mcp_env_error "$out" "$errf" "$rc"
+    return 1
+  fi
+  jq -c '{env, keys: [.keys[] | {key, type, source, secret: (.secret == true), description}]}' "$out"
+}
+
+tool_env_check() {
+  _mcp_need_env_store || return 1
+  local env out="$REQ_DIR/o" errf="$REQ_DIR/e" rc=0
+  env=$(_arg env)
+  _mcp_progress "checking env"
+  _mcp_env_cmd "$out" "$errf" env check ${env:+--env "$env"} --json || rc=$?
+  # exit 1 with a document = the check failed (a result, not a tool error)
+  if ! jq -e 'type == "object" and has("errors")' "$out" >/dev/null 2>&1; then
+    _mcp_env_error "$out" "$errf" "$rc"
+    return 1
+  fi
+  jq -c '{ok, env, decrypted, errors: [.errors[] | {code, key, message}], warnings: [.warnings[] | {code, key, message}]}' "$out"
+}
+
+tool_env_diff() {
+  _mcp_need_env_store || return 1
+  local a b out="$REQ_DIR/o" errf="$REQ_DIR/e" rc=0
+  a=$(_arg a)
+  b=$(_arg b)
+  _mcp_env_cmd "$out" "$errf" env diff "$a" "$b" --json || rc=$?
+  if ! jq -e 'type == "object" and has("keys")' "$out" >/dev/null 2>&1; then
+    _mcp_env_error "$out" "$errf" "$rc"
+    return 1
+  fi
+  # belt and braces: secret values are null even if the CLI changed
+  jq -c '{a, b, locked, keys: [.keys[] | if .secret then (.a = null | .b = null) else . end | {key, status, secret, a, b}]}' "$out"
+}
+
+tool_env_history() {
+  _mcp_need_env_store || return 1
+  local key env out="$REQ_DIR/o" errf="$REQ_DIR/e" rc=0
+  key=$(_arg key)
+  env=$(_arg env)
+  _mcp_env_cmd "$out" "$errf" env history ${key:+"$key"} ${env:+--env "$env"} --json || rc=$?
+  if ! jq -e 'type == "array"' "$out" >/dev/null 2>&1; then
+    _mcp_env_error "$out" "$errf" "$rc"
+    return 1
+  fi
+  jq -c '{total: length, events: (.[-100:] | map(.changes = [(.changes // [])[]
+      | if .kind == "secret" then {key, kind, op, before: (if (.before | type) == "object" then {fp: .before.fp} else null end), after: (if (.after | type) == "object" then {fp: .after.fp} else null end)} else . end]))}' "$out"
+}
+
+tool_flag_list() {
+  _mcp_need_env_store || return 1
+  local env out="$REQ_DIR/o" errf="$REQ_DIR/e" rc=0
+  env=$(_arg env)
+  _mcp_env_cmd "$out" "$errf" flag list ${env:+--env "$env"} --json || rc=$?
+  if ! jq -e 'type == "object" and has("flags")' "$out" >/dev/null 2>&1; then
+    _mcp_env_error "$out" "$errf" "$rc"
+    return 1
+  fi
+  jq -c . "$out"
+}
+
 # ── Action tools ──
 
 tool_deploy() {
@@ -1002,6 +1168,64 @@ tool_fleet_restart() {
   [[ "$rc" == "0" ]]
 }
 
+tool_promote() {
+  _mcp_need_project || return 1
+  local svc to full args=() out="$REQ_DIR/o" errf="$REQ_DIR/e" rc
+  svc=$(_arg service)
+  to=$(_arg to)
+  full=$(_arg_bool full false)
+  _mcp_check_service "$svc" || return 1
+  if [[ -n "$to" && "$full" == "true" ]]; then
+    jq -cn '{error: "usage", message: "Pass either to or full=true, not both. Nothing changed."}'
+    return 1
+  fi
+  [[ -n "$to" ]] && args=(--to "$to")
+  [[ "$full" == "true" ]] && args=(--full)
+  _mcp_notify_log info "promote ${svc}${args[*]:+ ${args[*]}}"
+  _mcp_muster_stream deploy 1800 "$out" "$errf" promote "$svc" --json ${args[@]+"${args[@]}"}
+  rc=$(_mcp_stream_rc)
+  _mcp_action_result "$out" "$errf" "$rc"
+}
+
+tool_abort() {
+  _mcp_need_project || return 1
+  local svc out="$REQ_DIR/o" errf="$REQ_DIR/e" rc
+  svc=$(_arg service)
+  _mcp_check_service "$svc" || return 1
+  _mcp_notify_log info "abort ${svc}"
+  _mcp_muster_stream deploy 1800 "$out" "$errf" abort "$svc" --json
+  rc=$(_mcp_stream_rc)
+  _mcp_action_result "$out" "$errf" "$rc"
+}
+
+tool_flag_set() {
+  _mcp_need_env_store || return 1
+  local name value env loc args=() out="$REQ_DIR/o" errf="$REQ_DIR/e" rc=0
+  name=$(_arg name)
+  value=$(printf '%s' "$REQ_ARGS" | jq -r '.value')
+  env=$(_arg env)
+  loc=$(_arg_bool local false)
+  if [[ "$loc" == "true" ]]; then
+    args=(--local)
+  elif [[ -n "$env" ]]; then
+    args=(--env "$env")
+  else
+    jq -cn '{error: "usage", message: "Name the environment (env: \"production\") or pass local=true for a local override. Nothing changed."}'
+    return 1
+  fi
+  if [[ "$value" =~ [[:cntrl:]] ]]; then
+    jq -cn '{error: "usage", message: "value must not contain control characters"}'
+    return 1
+  fi
+  _mcp_notify_log notice "flag set ${name} (${args[*]})"
+  _mcp_env_cmd "$out" "$errf" flag set "${args[@]}" --json -- "$name" "$value" || rc=$?
+  if ((rc != 0)) || ! jq -e 'type == "object" and .ok == true' "$out" >/dev/null 2>&1; then
+    _mcp_env_error "$out" "$errf" "$rc"
+    return 1
+  fi
+  jq -c . "$out"
+}
+
 # ── Resources ──
 
 _mcp_resource_list() {
@@ -1010,7 +1234,8 @@ _mcp_resource_list() {
     {uri: "muster://project", name: "project", title: "Project summary", description: "Services, deploy order, hooks and settings of this muster project", mimeType: "application/json"},
     {uri: "muster://config", name: "config", title: "muster.json (redacted)", description: "Project configuration without credentials or env values", mimeType: "application/json"},
     {uri: "muster://history", name: "history", title: "Deploy history", description: "Last 20 deploy/rollback/restart events", mimeType: "application/json"},
-    {uri: "muster://fleet", name: "fleet", title: "Fleet", description: "Fleet servers and groups", mimeType: "application/json"}]')
+    {uri: "muster://fleet", name: "fleet", title: "Fleet", description: "Fleet servers and groups", mimeType: "application/json"},
+    {uri: "muster://rollouts", name: "rollouts", title: "Rollouts", description: "Versions, replicas, traffic share and blue-green/canary rollout state of every service", mimeType: "application/json"}]')
   if [[ -n "$MCP_CONFIG" ]]; then
     while IFS= read -r s; do
       [[ -z "$s" ]] && continue
@@ -1018,13 +1243,19 @@ _mcp_resource_list() {
         {uri: "muster://services/\($s)", name: "service-\($s)", title: "Service \($s)", description: "Status and config of \($s)", mimeType: "application/json"},
         {uri: "muster://logs/\($s)", name: "logs-\($s)", title: "Logs: \($s)", description: "Last 100 log lines of \($s)", mimeType: "text/plain"}]')
     done < <(_mcp_services)
+    while IFS= read -r s; do
+      [[ -z "$s" ]] && continue
+      list=$(printf '%s' "$list" | jq -c --arg e "$s" '. + [
+        {uri: "muster://env/\($e)", name: "env-\($e)", title: "Env: \($e)", description: "Key names, types and sources of the \($e) environment (no values)", mimeType: "application/json"}]')
+    done < <(_mcp_env_names)
   fi
   printf '{"resources":%s}' "$list"
 }
 
 _MCP_TEMPLATES='{"resourceTemplates":[
  {"uriTemplate":"muster://services/{name}","name":"service","title":"Service status and config","description":"Current health and (redacted) muster.json entry of a service","mimeType":"application/json"},
- {"uriTemplate":"muster://logs/{service}","name":"logs","title":"Service logs","description":"Last 100 log lines of a service (redacted)","mimeType":"text/plain"}]}'
+ {"uriTemplate":"muster://logs/{service}","name":"logs","title":"Service logs","description":"Last 100 log lines of a service (redacted)","mimeType":"text/plain"},
+ {"uriTemplate":"muster://env/{env}","name":"env","title":"Env keys","description":"Key names, types and sources of a muster env environment (never values)","mimeType":"application/json"}]}'
 
 # Prints "mime\tbody"-less: sets RES_MIME, prints body; return 2 = not found, 1 = error
 RES_MIME="application/json"
@@ -1042,6 +1273,16 @@ _mcp_resource_body() {
       printf '%s' "$doc" | jq -c '.entries'
       ;;
     muster://fleet) tool_fleet_list ;;
+    muster://rollouts)
+      doc=$(REQ_ARGS='{}' tool_rollout_status) || { printf '%s' "$doc"; return 1; }
+      printf '%s' "$doc"
+      ;;
+    muster://env/*)
+      name="${uri#muster://env/}"
+      [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] && _mcp_env_names | grep -qxF -- "$name" || return 2
+      doc=$(REQ_ARGS="$(jq -cn --arg e "$name" '{env: $e}')" tool_env_list) || { printf '%s' "$doc"; return 1; }
+      printf '%s' "$doc"
+      ;;
     muster://services/*)
       name="${uri#muster://services/}"
       [[ -n "$MCP_CONFIG" && "$name" =~ $_MCP_NAME_RE ]] && _mcp_services | grep -qxF -- "$name" || return 2
@@ -1049,7 +1290,10 @@ _mcp_resource_body() {
       st=$(REQ_ARGS="$(jq -cn --arg s "$name" '{services: [$s]}')" tool_status) || st='{}'
       cfg=$(tool_config_get | jq -c --arg s "$name" '.config.services[$s]')
       jq -cn --arg s "$name" --argjson st "$st" --argjson cfg "$cfg" \
-        '{service: $s, status: ($st.services[$s] // null), checked_at: ($st.checked_at // null), config: $cfg}'
+        '($st.services[$s] // null) as $sv
+         | {service: $s, status: $sv, checked_at: ($st.checked_at // null),
+            version: ($sv.version // null), image: ($sv.image // null), strategy: ($sv.strategy // null),
+            rollout: ($sv.rollout // null), config: $cfg}'
       ;;
     muster://logs/*)
       name="${uri#muster://logs/}"
@@ -1070,7 +1314,8 @@ _mcp_resource_body() {
 _MCP_PROMPTS='{"prompts":[
  {"name":"diagnose_failure","title":"Diagnose a failed deploy","description":"Find out why the last deploy (or a service) failed and what to do, using explain, logs and status. Read-only.","arguments":[{"name":"service","description":"Service to diagnose (default: the last failure)","required":false}]},
  {"name":"deploy_checklist","title":"Pre-deploy checklist","description":"Check hooks approval, health and diagnostics before deploying, then preview the deploy with a dry run.","arguments":[{"name":"services","description":"Comma-separated services to deploy (default: all)","required":false}]},
- {"name":"rollback_plan","title":"Rollback plan","description":"Decide whether and how to roll back a service: recent history, current health, rollback hook, and the exact steps.","arguments":[{"name":"service","description":"Service to roll back","required":true}]}]}'
+ {"name":"rollback_plan","title":"Rollback plan","description":"Decide whether and how to roll back a service: recent history, current health, rollback hook, and the exact steps.","arguments":[{"name":"service","description":"Service to roll back","required":true}]},
+ {"name":"rollout_review","title":"Review a paused rollout","description":"Inspect a paused canary or blue-green preview (rollout status, analysis, logs) and recommend promote or abort. Never acts without the user approving.","arguments":[{"name":"service","description":"Service with the rollout in progress","required":true}]}]}'
 
 # Prints a prompts/get result; return 1 with an error message on bad args
 _mcp_prompt_get() {
@@ -1121,6 +1366,21 @@ _mcp_prompt_get() {
 2. Check its current health (status) and recent logs.
 3. Decide whether a rollback is warranted, or whether a restart or a fix-forward deploy is better.
 4. List the exact steps (rollback tool with service=${svc}, then status to verify) and what could go wrong. Ask me before running the rollback."
+      ;;
+    rollout_review)
+      [[ -z "$svc" ]] && { echo "The service argument is required"; return 1; }
+      _mcp_check_service "$svc" >/dev/null || { echo "Unknown service: $svc"; return 1; }
+      local ro lg
+      ro=$(REQ_ARGS="$(jq -cn --arg s "$svc" '{service: $s}')" tool_rollout_status 2>/dev/null | jq -c --arg s "$svc" '.services[$s] // null' 2>/dev/null) || ro=""
+      lg=$(REQ_ARGS="$(jq -cn --arg s "$svc" '{service: $s, tail: 40}')" tool_logs 2>/dev/null | jq -c '.lines[-40:]' 2>/dev/null) || lg=""
+      ctx=$(jq -cn --argjson ro "${ro:-null}" --argjson lg "${lg:-null}" '{rollout: $ro, recent_logs: $lg}' 2>/dev/null) || ctx=""
+      text="Review the rollout of \"${svc}\" and recommend whether to promote or abort it.
+
+1. Read the rollout state below (also: rollout_status with service=${svc}): strategy, state, step, target vs effective weight, the stable and candidate versions, replicas ready/desired and health per version.
+2. Check last_analysis: which gates ran (pod_stability, health) and whether they passed.
+3. Look at the candidate's recent logs (logs tool, service=${svc}) and status for errors, restarts or latency; compare with history for this service.
+4. Recommend one of: promote to the next step (promote service=${svc}), promote fully (full=true), keep waiting, or abort (abort service=${svc}). Explain the evidence and the risk of each.
+5. Do NOT call promote or abort yourself until I explicitly approve the exact action."
       ;;
     *)
       echo "Unknown prompt: ${name}"
@@ -1180,6 +1440,10 @@ _mcp_worker_tool() {
   local name="$1" fn out ok=true is_action
   fn="tool_${name}"
   is_action=$(printf '%s' "$MCP_TOOLS_ALL" | jq -r --arg n "$name" '.[] | select(.name == $n) | ._action')
+  # A local flag override only touches this machine's gitignored file
+  if [[ "$name" == "flag_set" ]] && printf '%s' "$REQ_ARGS" | jq -e '.local == true' >/dev/null 2>&1; then
+    is_action=false
+  fi
   _mcp_notify_log debug "tools/call ${name}"
   if [[ "$is_action" == "true" && "$MCP_ALLOW_ACTIONS" != "true" ]]; then
     out=$(_mcp_actions_disabled "$name")
@@ -1293,6 +1557,10 @@ _mcp_complete() {
   arg=$(printf '%s' "$params" | jq -r '.argument.name // empty')
   val=$(printf '%s' "$params" | jq -r '.argument.value // ""')
   case "$arg" in
+    env | a | b)
+      _mcp_env_names | jq -R . | jq -sc --arg v "$val" \
+        '[.[] | select(startswith($v))] as $m | {completion: {values: $m[:100], total: ($m | length), hasMore: (($m | length) > 100)}}'
+      ;;
     service | name | services)
       _mcp_services | jq -R . | jq -sc --arg v "$val" \
         '[.[] | select(startswith($v))] as $m | {completion: {values: $m[:100], total: ($m | length), hasMore: (($m | length) > 100)}}'

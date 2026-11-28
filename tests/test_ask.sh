@@ -194,6 +194,31 @@ _test_not_contains "dry-run needs no approval" "Declined" "$out"
 _test_contains "logs for a never-deployed service explain why" "web" "$(_r r10)"
 _test_eq "missing logs reported as an error" "true" "$(printf '%s' "$res" | jq -r '.[] | select(.tool_use_id == "r10") | .is_error')"
 
+echo "  Rollout tools"
+start_server rollout
+out=$("$M" ask "review the rollout" </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "exits 0" "0" "$rc"
+res=$(jq -c 'select(.body.tool_results) | .body.tool_results' "$LOG" | sed -n 1p)
+_r() { printf '%s' "$res" | jq -r --arg id "$1" '.[] | select(.tool_use_id == $id) | .content'; }
+_e() { printf '%s' "$res" | jq -r --arg id "$1" '.[] | select(.tool_use_id == $id) | .is_error'; }
+_test_eq "rollout_status for one service (idle, from history)" "api|idle" "$(_r ro1 | jq -r '.services | keys[0] + "|" + .api.state')"
+_test_eq "rollout_status for every service" "api,web" "$(_r ro2 | jq -r '.services | keys | join(",")')"
+_test_contains "rollout_status validates the service" "Unknown service: nope" "$(_r ro3)"
+_test_contains "promote: to out of range" "to must be a whole number from 1 to 100" "$(_r ro4)"
+_test_contains "promote: to and full rejected" "either to or full" "$(_r ro5)"
+_test_contains "promote: metacharacters rejected" "metacharacters" "$(_r ro6)"
+_test_eq "bad promote inputs are errors" "true,true,true" "$(_e ro4),$(_e ro5),$(_e ro6)"
+_test_contains "dim read label" "Reading rollout state for api" "$out"
+r2=$(jq -c 'select(.body.tool_results) | .body.tool_results' "$LOG" | sed -n 2p)
+_test_eq "promote/abort declined without a terminal (even if labelled read)" "The user declined this action.|The user declined this action.|The user declined this action." \
+  "$(printf '%s' "$r2" | jq -r '[.[] | .content] | join("|")')"
+start_server rollout
+out=$("$M" ask --allow-actions "review the rollout" </dev/null 2>&1) && rc=0 || rc=$?
+r2=$(jq -c 'select(.body.tool_results) | .body.tool_results' "$LOG" | sed -n 2p)
+_test_contains "approved promote runs muster promote --json (bare service → not_kubernetes)" "not_kubernetes" "$(printf '%s' "$r2" | jq -r '.[] | select(.tool_use_id == "pa1") | .content')"
+_test_eq "failed promote is an error" "true" "$(printf '%s' "$r2" | jq -r '.[] | select(.tool_use_id == "pa1") | .is_error')"
+_test_contains "approved abort runs muster abort --json" "not_kubernetes" "$(printf '%s' "$r2" | jq -r '.[] | select(.tool_use_id == "pa2") | .content')"
+
 echo "  propose_hook_edit"
 start_server hookedit
 out=$("$M" ask "fix the hook" </dev/null 2>&1) && rc=0 || rc=$?

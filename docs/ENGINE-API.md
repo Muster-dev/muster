@@ -61,7 +61,7 @@ CI drive muster through these commands; this page is the contract. Tests:
 | `group list --json`, `group status <group> --json` | read | document |
 | `projects --json` | read | document |
 | `verify --json` | — | document |
-| `env list\|get\|diff\|history\|check --json`, `flag list\|get --json` | none (local) | document / array |
+| `env list\|get\|diff\|history\|check --json`, `flag list\|get\|set --json` | none (local) | document / array |
 
 ---
 
@@ -561,6 +561,9 @@ screen. Secret values never appear in this output except with `env get --reveal`
   `{"env","flags":[{"name","state","variant","value","variants","type","env_var","source","description"}]}`.
   `source` is `env|base|local override`.
 - `flag get NAME [--env E] --json` → one element of `flags`.
+- `flag set [--env E | --local] --json [--] NAME VALUE` →
+  `{"ok":true,"env","name","value","variant","before","local"}`. Errors: exit 1 and
+  `{"error":"flag_set_failed","message"}` on stderr. Put `--` before NAME/VALUE when VALUE starts with `-`.
 
 ## Rollout object
 

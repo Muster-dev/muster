@@ -106,6 +106,12 @@ _test_eq "traffic_shift effective weight" "25" "$(printf '%s' "$shift_ev" | jq -
 _test_contains "analysis event emitted" '"event":"analysis"' "$out"
 _test_contains "paused rollout_step emitted" '"status":"paused"' "$out"
 
+_test "local rollout mirror written for the dashboard" test -f .muster/logs/.rollouts/api.json
+ns=$( source "$MUSTER_ROOT/lib/core/nextstep.sh"; CONFIG_FILE="$P/p/muster.json"; _next_step "$P/p"; printf '%s|%s|%s|%s' "$NEXT_STEP_KIND" "$NEXT_STEP_SERVICE" "$NEXT_STEP_ACTION" "$NEXT_STEP_TEXT" )
+_test_contains "Next step: paused rollout" "rollout|api|Rollout: promote or abort|" "$ns"
+_test_contains "Next step names the next weight" "promote api to 50% (muster promote api)" "$ns"
+_test_contains "Next step offers abort" "muster abort api" "$ns"
+
 rs=$("$M" rollout status api --json)
 _test_eq "rollout status: state" "paused" "$(printf '%s' "$rs" | jq -r .services.api.state)"
 _test_eq "rollout status: next gate manual → 50" "manual/50" "$(printf '%s' "$rs" | jq -r '.services.api.next_gate | "\(.type)/\(.next_weight)"')"
@@ -138,6 +144,9 @@ _test_eq "stable back to 4 replicas" "4" "$(_dep acme-api '.spec.replicas')"
 _test_eq "stable labelled v2" "v2" "$(_dep acme-api '.spec.template.metadata.labels["muster.dev/version"]')"
 _test_eq "canary scaled to 0" "0" "$(_dep acme-api-canary '.spec.replicas')"
 _test_eq "state complete" "complete" "$(_state .state)"
+_test "rollout mirror removed once complete" bash -c '[[ ! -f .muster/logs/.rollouts/api.json ]]'
+ns=$( source "$MUSTER_ROOT/lib/core/nextstep.sh"; CONFIG_FILE="$P/p/muster.json"; _next_step "$P/p"; printf '%s' "$NEXT_STEP_KIND" )
+_test_not_contains "Next step: no rollout suggestion after promote" "rollout" "$ns"
 _test_contains "promoted event" '"event":"promoted"' "$out"
 _test_eq "promoted previous_version" "v1" "$(printf '%s\n' "$out" | jq -r 'select(.event == "promoted") | .previous_version')"
 hist=$("$M" history --json)

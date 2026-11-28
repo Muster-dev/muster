@@ -3,7 +3,8 @@
 `bin/muster-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
 server. It lets Claude Code, Claude Desktop, Cursor, VS Code and any other MCP
 client check, explain, deploy and roll back the services of one muster project
-and its fleet. It is pure bash and needs only `jq`, which muster already uses
+and its fleet, follow blue-green and canary rollouts, and read the project's
+`muster env` keys and feature flags (never their secret values). It is pure bash and needs only `jq`, which muster already uses
 for every JSON path. It talks over stdio and serves one project.
 
 Tools run muster's engine API (`muster … --json`, [ENGINE-API.md](ENGINE-API.md))
@@ -186,6 +187,18 @@ remote servers.
 | `fleet_test` | `target?` | SSH and cloud connectivity plus a muster check per server. | yes |
 | `fleet_logs` | `server`, `service`, `tail` | Log lines from a service on a fleet server. | yes |
 | `fleet_history` | `server`, `service?`, `all?` | History recorded on a muster-mode server. | yes |
+| `rollout_status` | `service?` | Versions, images, replicas and traffic share per service; for a blue-green/canary rollout its `state` (`progressing`, `paused`, `awaiting_promotion`, `degraded`), step, `next_gate` and `last_analysis`: `rollout status [svc] --json` ([rollouts.md](rollouts.md)). | yes |
+| `env_list` | `env?` | Keys of an environment with `type`, `source`, `secret` and `description`. **Names, types and sources only**: the server drops every value, secret or not, and never passes `--show-values`. | no |
+| `env_check` | `env?` | `env check --json` (the CI gate): `ok`, `decrypted`, `errors[]`, `warnings[]` with codes and keys. A failing check is a normal result (`ok: false`), not a tool error. | no |
+| `env_diff` | `a`, `b` | `env diff a b --json`: per key `added`/`removed`/`changed`/`same`/`unknown`. Config values are shown; `a`/`b` are forced to `null` for secrets. | no |
+| `env_history` | `key?`, `env?` | Who changed what (`env history --json`), last 100 events plus `total`. Secret changes keep only `{fp}` fingerprints. | no |
+| `flag_list` | `env?` | `flag list --json`: state, variant, value, `MUSTER_FLAG_*` env var and source per flag. | no |
+
+`env` names follow `muster env` (`^[a-z0-9][a-z0-9_-]{0,31}$`); the default is
+`MUSTER_ENV`, then `muster.json` `env.default_env`, then `local`. Env and flag
+tools return `{"error": "no_env_store"}` when the project doesn't use
+`muster env`. They run `muster env|flag … --json` like the CLI; those commands
+are local and not gated by `MUSTER_TOKEN` ([ENGINE-API.md](ENGINE-API.md#env-and-flags)).
 
 ### Action tools
 
@@ -201,9 +214,15 @@ These tools are always listed. Without `--allow-actions` they return
 | `fleet_deploy` | `target`; `dry_run` (default **true**) | destructive, not idempotent, open world | `fleet deploy <target> [--dry-run]`. Output is text lines. |
 | `fleet_rollback` | `target`, `services?` | destructive, not idempotent, open world | `fleet rollback <target> [--service …]` |
 | `fleet_restart` | `server`, `services?` | destructive, not idempotent, open world | `fleet restart <server> … --json --yes`. Restart hooks must be approved on the server. |
+| `promote` | `service`; `to?` (1–100) **or** `full?` | destructive, not idempotent, open world | `promote <svc> --json [--to N \| --full]`: the next canary step, a given weight, 100%, or the blue-green switch. Shifts production traffic. |
+| `abort` | `service` | destructive, idempotent, open world | `abort <svc> --json`: 100% back to stable, candidate scaled to 0. A second abort only reports `no_rollout`. |
+| `flag_set` | `name`, `value`; `env` **or** `local: true` | destructive, idempotent, closed world | `flag set --env E --json -- NAME VALUE` (or `--local`). Refuses to guess the env: name it or pass `local: true`. A `local: true` override writes only this machine's gitignored `local.override.json`, so it runs **without** `--allow-actions`; any shared env needs it. |
 
-Deploy, rollback and restart return `{events, log_tail, summary, error,
-exit_code}`. `events` holds the NDJSON events without `log` lines, and
+Deploy, rollback, restart, promote and abort return `{events, log_tail,
+summary, error, exit_code}`. For promote/abort, `events` carries the rollout
+events (`rollout_step`, `traffic_shift`, `analysis`, `promoted`, `aborted`) and
+the final `done` (`status`: `promoted`, `paused`, `aborted`, `degraded`,
+`failed`). `events` holds the NDJSON events without `log` lines, and
 `log_tail` holds the last 60 log lines. A non-zero exit sets `isError: true`
 and keeps the structured result.
 
@@ -215,13 +234,16 @@ and keeps the structured result.
 | `muster://config` | application/json | Redacted `muster.json` |
 | `muster://history` | application/json | Last 20 history events |
 | `muster://fleet` | application/json | `fleet list --json` |
-| `muster://services/{name}` | application/json | `{service, status, checked_at, config}` |
+| `muster://rollouts` | application/json | Same as `rollout_status` for every service |
+| `muster://services/{name}` | application/json | `{service, status, checked_at, version, image, strategy, rollout, config}` |
 | `muster://logs/{service}` | text/plain | Last 100 log lines |
+| `muster://env/{env}` | application/json | Same as `env_list`: key names, types and sources, no values |
 
-`resources/list` returns the four fixed resources plus `services/<svc>` and
-`logs/<svc>` for every service. `resources/templates/list` returns the two
-templates. `completion/complete` completes service names for prompt arguments
-and template variables.
+`resources/list` returns the five fixed resources plus `services/<svc>` and
+`logs/<svc>` for every service and `env/<env>` for every known environment.
+`resources/templates/list` returns the three templates. `completion/complete`
+completes service names and env names for prompt arguments and template
+variables.
 
 ## Prompts
 
@@ -230,6 +252,7 @@ and template variables.
 | `diagnose_failure` | `service?` | Steps (explain, logs, history, status, hooks_status) and the current `explain` output. The prompt says to ask the user before any action. |
 | `deploy_checklist` | `services?` (comma-separated) | Checklist: hook approvals, health, doctor, dry-run deploy, then ask before deploying for real. Includes the current hook approval state. |
 | `rollback_plan` | `service` (required) | The service's last 10 history events, whether it has a rollback hook, and the steps to decide on a rollback and verify it. |
+| `rollout_review` | `service` (required) | The current rollout object (state, weights, versions, replicas, `last_analysis`) and the last 40 log lines, with steps to weigh promote / promote fully / wait / abort. The prompt tells the model not to call `promote` or `abort` until the user approves the exact action. |
 
 ## Security model
 
@@ -246,7 +269,8 @@ and template variables.
     it on next use.
 - **Read-only by default.** Action tools need `--allow-actions` or
   `MUSTER_MCP_ALLOW_ACTIONS=1`, which the user sets in the client config. A
-  model cannot turn them on.
+  model cannot turn them on. The one exception is `flag_set` with
+  `local: true`, which only writes this machine's gitignored override file.
 - **Hook approvals still apply.** The server never passes `--yes` to `deploy`
   or `rollback`, and it drops any `MUSTER_APPROVE_HOOKS` it inherits.
   Unapproved or changed hooks block the action until a human approves them,
@@ -262,6 +286,12 @@ and template variables.
   named services or servers exist. Values are passed to muster as argv. The
   server never builds a shell string from them. `setup_preview` paths with
   shell metacharacters or control characters are refused.
+- **No env values.** `env_list` and `muster://env/{env}` drop every value;
+  `env_diff` nulls secret values and `env_history` keeps only fingerprints for
+  secrets, even if the CLI's output changes. Secrets are decrypted (by
+  `env check`) only inside the muster subprocess; the server never sees them.
+  `tests/test_mcp.sh` stores a real secret and checks it appears in no MCP
+  output.
 - **Redaction.** Every tool result, resource and prompt goes through
   `lib/core/redact.sh` before it reaches the client. That masks secret-looking
   keys, tokens, URL passwords, PEM blocks and literal values from the
