@@ -17,11 +17,15 @@ _ASK_MAX_RESULT=30000
 # Max tool rounds for one user message (guards against a looping model)
 _ASK_MAX_ROUNDS=25
 
-_ASK_READ_TOOLS=" muster_status muster_logs muster_history muster_doctor muster_diagnose muster_hooks_status read_config read_hook "
-_ASK_ACTION_TOOLS=" muster_deploy muster_rollback muster_restart propose_hook_edit "
+_ASK_READ_TOOLS=" muster_status muster_logs muster_history muster_doctor muster_diagnose muster_hooks_status muster_rollout_status read_config read_hook "
+_ASK_ACTION_TOOLS=" muster_deploy muster_rollback muster_restart muster_promote muster_abort propose_hook_edit "
 _ASK_HOOKS=" deploy health rollback logs cleanup "
 # Tools that need the project's files on this computer (remote mode refuses them)
 _ASK_REMOTE_UNAVAILABLE=" muster_doctor read_config read_hook propose_hook_edit "
+# Not available on Fleet Cloud servers: the cloud agent's default allowlist
+# (muster deploy/status/rollback/logs) has no `muster promote` / `abort`.
+# muster_rollout_status falls back to `muster status --json` there.
+_ASK_REMOTE_CLOUD_UNAVAILABLE=" muster_promote muster_abort "
 
 _ASK_JSON=false
 _ASK_TTY=false
@@ -79,7 +83,7 @@ _ask_help() {
   echo ""
   echo "Ask the Muster Assistant about this project: why a deploy failed, what a"
   echo "log means, how to fix a hook. It can read status, logs, history and hooks"
-  echo "on this machine, and propose actions (deploy, rollback, restart, hook"
+  echo "on this machine, and propose actions (deploy, rollback, restart, promote/abort, hook"
   echo "edits) that only run after you approve them."
   echo ""
   echo "With --server it asks about a fleet server instead, from any directory:"
@@ -607,6 +611,7 @@ _ask_supports() {
     hooks_status) grep -qE '^[[:space:]]*status\)' "$MUSTER_ROOT/lib/commands/hooks.sh" 2>/dev/null ;;
     rollback_json) grep -q -- '--json' "$MUSTER_ROOT/lib/commands/rollback.sh" 2>/dev/null ;;
     restart) [[ -f "$MUSTER_ROOT/lib/commands/restart.sh" ]] ;;
+    rollout) [[ -f "$MUSTER_ROOT/lib/commands/rollout.sh" ]] ;;
     *) return 1 ;;
   esac
 }
@@ -742,6 +747,33 @@ _ask_tool_restart() {
   return 1
 }
 
+# Rollout tools. promote/abort print NDJSON rollout events (docs/ENGINE-API.md)
+_ask_tool_rollout_status() {
+  local svc="$1"
+  if ! _ask_supports rollout; then
+    printf 'muster rollout is not available in this version of muster (needs muster 0.8+).\n'
+    return 1
+  fi
+  _ask_muster 60 rollout status ${svc:+"$svc"} --json
+}
+
+# Usage: _ask_rollout_args input → prints --to N / --full, one per line
+_ask_rollout_args() {
+  printf '%s' "$1" | jq -r 'if .full == true then "--full" elif .to != null then "--to", (.to | tonumber | floor | tostring) else empty end'
+}
+
+_ask_tool_promote() {
+  local svc="$1" input="$2" args=() a
+  _ask_supports rollout || { printf 'muster promote is not available in this version of muster.\n'; return 1; }
+  while IFS= read -r a; do [[ -n "$a" ]] && args[${#args[@]}]="$a"; done < <(_ask_rollout_args "$input")
+  _ask_muster 1800 promote "$svc" --json ${args[@]+"${args[@]}"}
+}
+
+_ask_tool_abort() {
+  _ask_supports rollout || { printf 'muster abort is not available in this version of muster.\n'; return 1; }
+  _ask_muster 1800 abort "$1" --json
+}
+
 # Show a colored unified diff (old file → new content)
 _ask_show_diff() {
   local old="$1" new="$2" label="$3" line n=0
@@ -847,7 +879,7 @@ _ask_validate() {
   fi
   local svc hook n
   case "$name" in
-    muster_logs | muster_diagnose | read_hook | muster_rollback | muster_restart | propose_hook_edit)
+    muster_logs | muster_diagnose | read_hook | muster_rollback | muster_restart | muster_promote | muster_abort | propose_hook_edit)
       svc=$(printf '%s' "$input" | jq -r '.service // "" | tostring')
       if ! _ask_valid_service "$svc"; then
         if [[ -n "$_ASK_SERVER" ]]; then
@@ -858,7 +890,7 @@ _ask_validate() {
         return 1
       fi
       ;;
-    muster_history)
+    muster_history | muster_rollout_status)
       svc=$(printf '%s' "$input" | jq -r '.service // "" | tostring')
       if [[ -n "$svc" ]] && ! _ask_valid_service "$svc"; then
         printf 'Unknown service: %s' "$svc"
@@ -888,6 +920,21 @@ _ask_validate() {
       fi
       ;;
   esac
+  if [[ "$name" == "muster_promote" ]]; then
+    # to: integer 1-100 (or its digits as a string); full: boolean; not both
+    local perr
+    perr=$(printf '%s' "$input" | jq -r '
+      if (has("to") and .to != null) and .full == true then "Pass either to or full, not both"
+      elif has("full") and .full != null and (.full | type) != "boolean" then "full must be a boolean"
+      elif has("to") and .to != null then
+        (.to | if type == "number" then . elif type == "string" and test("^[0-9]{1,3}$") then tonumber else null end) as $t
+        | if $t == null or $t != ($t | floor) or $t < 1 or $t > 100 then "to must be a whole number from 1 to 100" else empty end
+      else empty end')
+    if [[ -n "$perr" ]]; then
+      printf '%s' "$perr"
+      return 1
+    fi
+  fi
   if [[ "$name" == "propose_hook_edit" ]]; then
     n=$(printf '%s' "$input" | jq -r '.new_content | type')
     if [[ "$n" != "string" ]]; then
@@ -921,6 +968,7 @@ _ask_read_label() {
     muster_doctor) printf 'Running diagnostics…' ;;
     muster_diagnose) printf 'Diagnosing the last %s failure…' "$svc" ;;
     muster_hooks_status) printf 'Checking hook approvals…' ;;
+    muster_rollout_status) printf 'Reading rollout state%s…' "${svc:+ for $svc}" ;;
     read_config) printf 'Reading muster.json…' ;;
     read_hook) printf 'Reading the %s %s hook…' "$svc" "$(printf '%s' "$input" | jq -r '.hook')" ;;
     muster_deploy) printf 'Previewing the deploy plan…' ;;
@@ -1046,6 +1094,12 @@ _ask_run_tool() {
     return 0
   fi
 
+  if [[ -n "$_ASK_SERVER" && "$_ASK_SERVER_TRANSPORT" == "cloud" && "$_ASK_REMOTE_CLOUD_UNAVAILABLE" == *" $name "* ]]; then
+    local cunavail="${name} is not available for remote servers yet: ${_ASK_SERVER} is a Fleet Cloud server and the cloud agent does not run muster promote/abort. Tell the user to run 'muster ${name#muster_} <service>' on ${_ASK_SERVER} (or over SSH)."
+    [[ "$_ASK_JSON" == "true" ]] || printf '  %b%s isn'"'"'t available for %s (Fleet Cloud)%b\n' "$DIM" "$name" "$_ASK_SERVER" "$RESET"
+    _ask_add_result "$id" "$cunavail" true "$name"
+    return 0
+  fi
   if [[ -n "$_ASK_SERVER" && "$_ASK_REMOTE_UNAVAILABLE" == *" $name "* ]]; then
     local unavail="${name} is not available for remote servers yet — run muster ask inside the project on ${_ASK_SERVER} for that."
     [[ "$_ASK_JSON" == "true" ]] || printf '  %b%s isn'"'"'t available for %s (remote)%b\n' "$DIM" "$name" "$_ASK_SERVER" "$RESET"
@@ -1112,6 +1166,7 @@ _ask_run_tool() {
     muster_doctor) out=$(_ask_muster 120 doctor --json) || rc=$? ;;
     muster_diagnose) out=$(_ask_tool_diagnose "$svc") || rc=$? ;;
     muster_hooks_status) out=$(_ask_tool_hooks_status) || rc=$? ;;
+    muster_rollout_status) out=$(_ask_tool_rollout_status "$svc") || rc=$? ;;
     read_config) out=$(_ask_tool_read_config) || rc=$? ;;
     read_hook) out=$(_ask_tool_read_hook "$svc" "$(printf '%s' "$input" | jq -r '.hook')") || rc=$? ;;
     muster_deploy)
@@ -1126,6 +1181,8 @@ _ask_run_tool() {
       ;;
     muster_rollback) out=$(_ask_tool_rollback "$svc") || rc=$? ;;
     muster_restart) out=$(_ask_tool_restart "$svc") || rc=$? ;;
+    muster_promote) out=$(_ask_tool_promote "$svc" "$input") || rc=$? ;;
+    muster_abort) out=$(_ask_tool_abort "$svc") || rc=$? ;;
     propose_hook_edit)
       out=$(_ask_apply_hook_edit "$svc" "$(printf '%s' "$input" | jq -r '.hook')" "$new_file") || rc=$?
       ;;
@@ -1232,6 +1289,29 @@ _ask_remote_diagnose() {
     }'
 }
 
+# Rollout state on the server. SSH: `muster rollout status --json`. Cloud:
+# the agent allowlist has no `rollout`, so use `status --json` (it embeds
+# version/image/strategy/rollout per service, muster 0.8+).
+_ask_remote_rollout_status() {
+  local svc="$1" out rc=0 doc
+  if [[ "$_ASK_SERVER_TRANSPORT" != "cloud" ]]; then
+    out=$(_ask_remote 60 rollout status ${svc:+"$svc"} --json) || rc=$?
+    if doc=$(_ask_json_doc "$out") && printf '%s' "$doc" | jq -e '.services' >/dev/null 2>&1; then
+      printf '%s\n' "$doc"
+      return 0
+    fi
+    printf '%s\n' "$out"
+    ((rc == 0)) && rc=1
+    return "$rc"
+  fi
+  out=$(_ask_remote_status) || { printf '%s\n' "$out"; return 1; }
+  printf '%s' "$out" | jq -c --arg s "$svc" '
+    {project, checked_at, source: "status --json (Fleet Cloud: no rollout command on the agent)",
+     services: (.services // {} | with_entries(select($s == "" or .key == $s))
+       | map_values({version: (.version // null), image: (.image // null), strategy: (.strategy // null),
+                     rollout: (.rollout // null), status: (.status // null)}))}'
+}
+
 # Run one (validated, approved) tool on the server
 _ask_remote_run() {
   local name="$1" input="$2" svc="$3" kind="$4" lines limit doc out rc=0
@@ -1261,6 +1341,13 @@ _ask_remote_run() {
       ;;
     muster_rollback) _ask_remote 900 rollback "$svc" ;;
     muster_restart) _ask_muster 600 fleet restart "$_ASK_SERVER" "$svc" --yes ;;
+    muster_rollout_status) _ask_remote_rollout_status "$svc" ;;
+    muster_promote)
+      local pargs=() a
+      while IFS= read -r a; do [[ -n "$a" ]] && pargs[${#pargs[@]}]="$a"; done < <(_ask_rollout_args "$input")
+      _ask_remote 1800 promote "$svc" --json ${pargs[@]+"${pargs[@]}"}
+      ;;
+    muster_abort) _ask_remote 1800 abort "$svc" --json ;;
     *)
       printf '%s is not available for remote servers yet — run muster ask inside the project on %s for that.\n' "$name" "$_ASK_SERVER"
       return 1
@@ -1304,6 +1391,13 @@ _ask_remote_setup() {
   return 0
 }
 
+# Tools a remote session can't run (space-separated)
+_ask_remote_unavailable_list() {
+  local l="${_ASK_REMOTE_UNAVAILABLE}"
+  [[ "$_ASK_SERVER_TRANSPORT" == "cloud" ]] && l="${l}${_ASK_REMOTE_CLOUD_UNAVAILABLE# }"
+  printf '%s' "${l# }" | sed 's/ *$//'
+}
+
 _ask_build_remote_context() {
   local status_json="$1" os services rver
   os="${MUSTER_OS:-$(uname -s)} $(uname -m 2>/dev/null)"
@@ -1311,14 +1405,14 @@ _ask_build_remote_context() {
   rver=$(printf '%s' "$status_json" | jq -r '.muster_version // "" | strings' 2>/dev/null)
   jq -cn --arg v "${MUSTER_VERSION:-dev}" --arg os "$os" --argjson services "$services" \
     --arg srv "$_ASK_SERVER" --arg t "$_ASK_SERVER_TRANSPORT" --arg rv "$rver" \
-    --arg un "$(printf '%s' "${_ASK_REMOTE_UNAVAILABLE# }" | sed 's/ $//')" '{
+    --arg un "$(_ask_remote_unavailable_list)" '{
       muster_version: $v, os: $os, surface: "cli", services: $services,
       remote: {
         server: $srv, transport: $t, mode: "muster",
         muster_version: (if $rv == "" then null else $rv end),
         unavailable_tools: ($un | split(" "))
       },
-      note: ("Remote session: the user is asking about fleet server " + $srv + " (" + $t + "). Every tool runs on that server, not on the computer the user is typing on. read_config, read_hook, muster_doctor and propose_hook_edit are not available remotely.")
+      note: ("Remote session: the user is asking about fleet server " + $srv + " (" + $t + "). Every tool runs on that server, not on the computer the user is typing on. read_config, read_hook, muster_doctor and propose_hook_edit are not available remotely" + (if $t == "cloud" then "; neither are muster_promote and muster_abort on Fleet Cloud servers (muster_rollout_status is read from status)." else "." end))
     }'
 }
 

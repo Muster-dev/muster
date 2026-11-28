@@ -272,6 +272,16 @@ JSON: see [ENGINE-API.md](ENGINE-API.md) (`rollout status --json`, `promote` /
 `promoted` / `aborted` events, and the new `status` / `history` / `summary`
 fields).
 
+Dashboard: while a rollout waits for a human (`paused`, `awaiting_promotion`,
+`degraded`), the **Next step** line says so, e.g. `api canary paused at 25% —
+promote api to 50% (muster promote api) or abort (muster abort api)`, and
+Enter opens Promote / Promote to 100% / Abort. It reads a local mirror of the
+rollout state (`.muster/logs/.rollouts/<svc>.json`, written whenever muster
+loads or saves the ConfigMap, removed when the rollout ends), so the dashboard
+never calls kubectl for it. The ConfigMap stays the source of truth: a
+rollout promoted from another machine clears here on the next `rollout
+status`, `status` or deploy.
+
 ## Requirements
 
 - `kubectl` with access to the namespace: get/create/patch on Deployments,
@@ -334,9 +344,16 @@ Not implemented yet. This is the plan; details may change.
 - muster-tui rollout card (dashboard strip + service screen, `p`/`P`/`a`/`w`
   keys, ASCII fallback), detected via `muster --help` listing
   `rollout`/`promote`/`abort`
-- Muster Assistant / `bin/muster-mcp` tools `muster_rollout_status` (read) and
-  approval-gated `muster_promote` / `muster_abort`; muster-agent allowlist for
-  Fleet Cloud
+- muster-agent allowlist entries (`muster rollout status`, `muster promote`,
+  `muster abort`) so the assistant and fleet commands can drive rollouts on
+  Fleet Cloud servers (today: SSH servers only; cloud gets a read-only view
+  from `status --json`)
+
+Shipped in 0.8: MCP tools `rollout_status`, `promote`, `abort`, the
+`muster://rollouts` resource and the `rollout_review` prompt
+([mcp.md](mcp.md)); Muster Assistant tools `muster_rollout_status`,
+`muster_promote`, `muster_abort` ([assistant-and-pairing.md](assistant-and-pairing.md));
+the dashboard's Next step for a paused rollout.
 
 ## Implementation notes (differences from the design spec)
 

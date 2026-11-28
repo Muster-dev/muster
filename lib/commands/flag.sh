@@ -14,7 +14,8 @@ Usage: muster flag <command> [options]
 
   list [--env E] [--json]                  flags, values and env var names
   get NAME [--env E] [--json]              current value
-  set NAME VALUE [--env E] [--local] [--type bool|string|number|json] [-m MSG]
+  set NAME VALUE [--env E] [--local] [--type bool|string|number|json] [-m MSG] [--json]
+                                           (put -- before NAME VALUE when VALUE starts with -)
   toggle NAME [--env E] [--local]          flip a bool flag
   unset NAME [--env E]                     remove a flag from an env
   reset [NAME] --local                     drop your local overrides
@@ -154,7 +155,37 @@ _flag_resolve_value() {
     end' 2>&1
 }
 
+# Set by _flag_set_impl on success (for --json)
+_FLAG_SET_ENV="" _FLAG_SET_NAME="" _FLAG_SET_RES="" _FLAG_SET_BEFORE="null" _FLAG_SET_LOCAL=false
+
+# flag set [--json]: --json prints one document on stdout
+# {"ok":true,"env","name","value","variant","before","local"}; errors go to
+# stderr as {"error":"flag_set_failed","message"}.
 _flag_cmd_set() {
+  local a json=false args=() dd=false
+  for a in "$@"; do
+    [[ "$a" == "--" ]] && dd=true
+    if [[ "$a" == "--json" && "$dd" == "false" ]]; then json=true; else args[${#args[@]}]="$a"; fi
+  done
+  if [[ "$json" != "true" ]]; then
+    _flag_set_impl ${args[@]+"${args[@]}"}
+    return
+  fi
+  local tmp rc=0
+  tmp=$(mktemp "${TMPDIR:-/tmp}/muster-flag.XXXXXX") || return 1
+  _flag_set_impl ${args[@]+"${args[@]}"} >"$tmp" 2>&1 || rc=$?
+  if (( rc != 0 )); then
+    _json_error "flag_set_failed" "$(sed $'s/\033\\[[0-9;]*[A-Za-z]//g' "$tmp" | grep -v '^[[:space:]]*$' | tail -1 | sed -E 's/^[[:space:]]*(x|!|[*]) +//')"
+    rm -f "$tmp"
+    return 1
+  fi
+  rm -f "$tmp"
+  jq -nc --arg e "$_FLAG_SET_ENV" --arg n "$_FLAG_SET_NAME" --argjson r "$_FLAG_SET_RES" \
+    --argjson b "$_FLAG_SET_BEFORE" --argjson l "$_FLAG_SET_LOCAL" \
+    '{ok: true, env: $e, name: $n, value: $r.value, variant: $r.variant, before: $b, local: $l}'
+}
+
+_flag_set_impl() {
   local env="" local_only=false type="" msg="" name="" value="" have_value=false
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -164,6 +195,14 @@ _flag_cmd_set() {
       --type) type="${2:-}"; shift 2 ;;
       --type=*) type="${1#*=}"; shift ;;
       -m | --message) msg="${2:-}"; shift 2 ;;
+      --)
+        # the rest is NAME / VALUE, even when it starts with "-"
+        shift
+        while [[ $# -gt 0 ]]; do
+          if [[ -z "$name" ]]; then name="$1"; else value="$1"; have_value=true; fi
+          shift
+        done
+        ;;
       -*) err "Unknown option: $1"; return 1 ;;
       *)
         if [[ -z "$name" ]]; then name="$1"; else value="$1"; have_value=true; fi
@@ -186,6 +225,7 @@ _flag_cmd_set() {
   cur=$(_env_flags_merged "$root" "$env" | jq -c --arg n "$name" '.flags[$n] // {}')
   res=$(_flag_resolve_value "$cur" "$value" "$type") || { err "$name: $(printf '%s' "$res" | sed 's/^jq: error[^:]*: //')"; return 1; }
   before=$(printf '%s' "$cur" | jq -c 'if .defaultVariant then .variants[.defaultVariant] else null end')
+  _FLAG_SET_ENV="$env" _FLAG_SET_NAME="$name" _FLAG_SET_RES="$res" _FLAG_SET_BEFORE="${before:-null}" _FLAG_SET_LOCAL="$local_only"
 
   if [[ "$local_only" == "true" ]]; then
     _env_jq_update "$(_env_override_file "$root")" '{"flags":{},"values":{}}' \
@@ -237,9 +277,9 @@ _flag_cmd_toggle() {
     *) err "$name is not a bool flag (value: $cur)"; return 1 ;;
   esac
   if [[ "$local_only" == "true" ]]; then
-    _flag_cmd_set "$@" --local
+    _flag_set_impl "$@" --local
   else
-    _flag_cmd_set "$@" --env "$env" --type bool
+    _flag_set_impl "$@" --env "$env" --type bool
   fi
 }
 

@@ -5,11 +5,13 @@
 # _next_step PROJECT_DIR
 #   Sets NEXT_STEP_TEXT   (what to show, "" when nothing to suggest)
 #        NEXT_STEP_ACTION (dashboard action that Enter should run, may be "")
-#        NEXT_STEP_KIND   (failure|approval|lock|first_deploy|update|ok|"")
+#        NEXT_STEP_KIND   (failure|rollout|approval|lock|env|first_deploy|update|ok|"")
+#        NEXT_STEP_SERVICE (service the step is about: rollout; else "")
+#        NEXT_STEP_CMD    (the CLI command it stands for, may be "")
 #
 # shellcheck disable=SC2034
-# Priority: recent failure > hooks need approval > stale lock >
-#           no deploys yet > update available.
+# Priority: recent failure > paused rollout > hooks need approval >
+#           stale lock > failing env check > no deploys yet > update.
 
 # "5m ago" for an epoch timestamp
 _next_step_ago() {
@@ -40,9 +42,77 @@ _next_step_last_ok() {
   printf '%s' "$e"
 }
 
+# A blue-green/canary rollout waiting for a human, from the local mirror
+# the rollout engine keeps (.muster/logs/.rollouts/<svc>.json, see
+# _ro_mirror). Mirrors older than 14 days are ignored. Sets
+# NEXT_STEP_* and returns 0 when there is one.
+_next_step_rollout() {
+  local dir="$1" f now line
+  now=$(date +%s)
+  command -v jq >/dev/null 2>&1 || return 1
+  for f in "${dir}/.muster/logs/.rollouts"/*.json; do
+    [[ -f "$f" ]] || continue
+    line=$(jq -r --argjson now "$now" '
+      select((.state == "paused" or .state == "awaiting_promotion" or .state == "degraded")
+             and ((.updated_epoch // 0) > ($now - 1209600)))
+      | [.service, .state, (.strategy // ""), ((.weight // 0) | tostring), ((.next_weight // 100) | tostring),
+         (.candidate_version // ""), (.stable_version // "")] | join("\u001f")' "$f" 2>/dev/null)
+    [[ -z "$line" ]] && continue
+    local svc st strat w nw cv sv
+    IFS=$'\x1f' read -r svc st strat w nw cv sv <<<"$line"
+    [[ "$svc" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
+    NEXT_STEP_SERVICE="$svc"
+    NEXT_STEP_ACTION="Rollout: promote or abort"
+    NEXT_STEP_KIND="rollout"
+    case "$st" in
+      degraded)
+        NEXT_STEP_TEXT="${svc} ${strat} rollout is degraded at ${w}% — abort it (muster abort ${svc}) or promote (muster promote ${svc})"
+        NEXT_STEP_CMD="muster abort ${svc}"
+        ;;
+      awaiting_promotion)
+        NEXT_STEP_TEXT="${svc}${cv:+ ${cv}} is up on the preview — switch traffic (muster promote ${svc}) or abort (muster abort ${svc})"
+        NEXT_STEP_CMD="muster promote ${svc}"
+        ;;
+      *)
+        if [[ "$nw" == "100" ]]; then
+          NEXT_STEP_TEXT="${svc} canary paused at ${w}% — promote ${svc} to 100% (muster promote ${svc}) or abort (muster abort ${svc})"
+        else
+          NEXT_STEP_TEXT="${svc} canary paused at ${w}% — promote ${svc} to ${nw}% (muster promote ${svc}) or abort (muster abort ${svc})"
+        fi
+        NEXT_STEP_CMD="muster promote ${svc}"
+        ;;
+    esac
+    return 0
+  done
+  return 1
+}
+
+# A failing `muster env check` (no decryption; cached between refreshes)
+_next_step_env() {
+  local dir="$1" doc first code key _msg env fix n
+  [[ -n "${MUSTER_ROOT:-}" ]] || return 1
+  declare -F _env_check_json >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/env_check.sh" 2>/dev/null || return 1
+  _env_check_present "$dir" || return 1
+  doc=$(_env_check_json "$dir" "" --no-decrypt 2>/dev/null) || return 1
+  n=$(printf '%s' "$doc" | jq -r '.errors | length' 2>/dev/null)
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )) || return 1
+  env=$(printf '%s' "$doc" | jq -r '.env // "local"')
+  first=$(printf '%s' "$doc" | jq -r '.errors[0] | [.code, (.key // ""), .message] | join("\u001f")')
+  IFS=$'\x1f' read -r code key _msg <<<"$first"
+  fix=$(_env_check_fix "$code" "$key" "$env")
+  local more=""
+  (( n > 1 )) && more=" (+$(( n - 1 )) more)"
+  NEXT_STEP_TEXT="env check failed for ${env}: ${_msg}${more}"
+  [[ -n "$fix" ]] && NEXT_STEP_TEXT="${NEXT_STEP_TEXT} — ${fix}"
+  NEXT_STEP_ACTION="Fix env"
+  NEXT_STEP_KIND="env"
+  NEXT_STEP_CMD="${fix:-muster env check --env ${env}}"
+  return 0
+}
+
 _next_step() {
   local dir="$1"
-  NEXT_STEP_TEXT="" NEXT_STEP_ACTION="" NEXT_STEP_KIND=""
+  NEXT_STEP_TEXT="" NEXT_STEP_ACTION="" NEXT_STEP_KIND="" NEXT_STEP_SERVICE="" NEXT_STEP_CMD=""
   local logs="${dir}/.muster/logs"
   local events="${logs}/deploy-events.log"
 
@@ -62,12 +132,16 @@ _next_step() {
         NEXT_STEP_TEXT="${svc} ${what} $(_next_step_ago "$ts") — press Enter to see why"
         NEXT_STEP_ACTION="Explain last failure"
         NEXT_STEP_KIND="failure"
+        NEXT_STEP_CMD="muster explain"
         return 0
       fi
     fi
   fi
 
-  # 2. Hooks that need approval on this machine
+  # 2. A blue-green/canary rollout waiting for promote or abort
+  _next_step_rollout "$dir" && return 0
+
+  # 3. Hooks that need approval on this machine
   local _hs=""
   declare -F global_config_get >/dev/null 2>&1 && _hs=$(global_config_get "hook_security" 2>/dev/null || true)
   if declare -F _hook_trust_pending >/dev/null 2>&1 && [[ "$_hs" != "off" ]]; then
@@ -82,11 +156,12 @@ _next_step() {
       NEXT_STEP_TEXT="${n} hook$( (( n != 1 )) && echo s) need$( (( n == 1 )) && echo s) approval before deploying — press Enter to review"
       NEXT_STEP_ACTION="Approve hooks"
       NEXT_STEP_KIND="approval"
+      NEXT_STEP_CMD="muster hooks approve"
       return 0
     fi
   fi
 
-  # 3. A deploy lock whose process is gone
+  # 4. A deploy lock whose process is gone
   local lock="${dir}/.muster/deploy.lock"
   if [[ -f "$lock" ]]; then
     local pid
@@ -95,19 +170,24 @@ _next_step() {
       NEXT_STEP_TEXT="A crashed deploy left its lock behind — press Enter to clear it"
       NEXT_STEP_ACTION="Doctor --fix"
       NEXT_STEP_KIND="lock"
+      NEXT_STEP_CMD="muster doctor --fix"
       return 0
     fi
   fi
 
-  # 4. Never deployed
+  # 5. muster env check fails (missing/invalid keys, plaintext secrets)
+  _next_step_env "$dir" && return 0
+
+  # 6. Never deployed
   if [[ ! -s "$events" ]] || ! grep -q '"action":"deploy"' "$events" 2>/dev/null; then
     NEXT_STEP_TEXT="No deploys yet — press Enter to deploy"
     NEXT_STEP_ACTION="Deploy"
     NEXT_STEP_KIND="first_deploy"
+    NEXT_STEP_CMD="muster deploy"
     return 0
   fi
 
-  # 5. Update available
+  # 7. Update available
   if [[ "${MUSTER_UPDATE_AVAILABLE:-false}" == "true" ]]; then
     local v=""
     [[ -n "${_MUSTER_LATEST_TAG:-}" ]] && v=" (${_MUSTER_LATEST_TAG})"

@@ -224,8 +224,13 @@ The spec (`muster-env-spec.md`) was a draft. Phase 1 differs from it where the r
   `"integer": true` (`init` sets that for whole-number values).
 - **Trust manifest.** Env files are not part of the hook trust manifest. Instead, dangerous variable names are refused
   at injection time, so `muster env set` doesn't force a hook re-approval on every change.
-- **Not done:** `env rollback`, `doctor` and `preflight` integration, MCP tools and an Engine-API token gate for the
-  `env` commands. These are listed in the roadmap.
+- **Done in 0.8:** `muster doctor` shows an `env check` summary (Environment category) when a store exists, the
+  dashboard's Next step suggests the fix for a failing `env check` (e.g. `muster env set API_URL --env production`),
+  and the MCP server has `env_list`, `env_check`, `env_diff`, `env_history`, `flag_list` (read, never values) and
+  `flag_set` (an action, except for `local: true` overrides) — see [mcp.md](mcp.md). `flag set --json` prints one
+  document for scripts.
+- **Not done:** `env rollback`, preflight integration and an Engine-API token gate for the `env` commands. These are
+  listed in the roadmap.
 
 ## Roadmap (Phase 2 and 3)
 
@@ -243,7 +248,7 @@ The spec (`muster-env-spec.md`) was a draft. Phase 1 differs from it where the r
 - Engine API token gates (`_json_auth_gate`) for the `env --json` commands, plus muster-tui's Env & Flags screen.
 - Fleet Cloud dashboard: inventory and drift (metadata only), and flag toggles.
   Opt-in zero-knowledge sync uploads ciphertext only.
-- `muster doctor` (Environment & Secrets category) and preflight `env check` before deploys.
+- Preflight `env check` before deploys (the doctor summary shipped in 0.8).
 
 **Phase 3 — OpenFeature, targeting, canaries, assistant**
 
@@ -251,6 +256,6 @@ The spec (`muster-env-spec.md`) was a draft. Phase 1 differs from it where the r
   MurmurHash3 bucketing shared with flagd's test vectors.
 - Thin OpenFeature providers with hot reload (Node, Python, Go) and typed flag codegen.
 - Canary and blue-green track-scoped flags (`--track`, `MUSTER_ROLLOUT_TRACK`) tied to promote/abort.
-- Assistant tools (`muster_env_status`, `muster_flag_list`, `propose_flag_change`, …) and MCP tools.
-  None of them can read secret values.
+- Assistant tools (`muster_env_status`, `muster_flag_list`, `propose_flag_change`, …). None of them can read secret
+  values. (The MCP tools shipped in 0.8.)
 - Classical `x25519` recipients, a merge driver for `*.secrets.json`, and keychain storage for keys.

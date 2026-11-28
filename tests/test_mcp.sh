@@ -113,20 +113,23 @@ _test_eq "batch elements answered" "{}|{}" "$(_resp "$out" 12 | jq -c .result)|$
 echo "  tools/list"
 out=$(_mcp "${P[@]}" -- "$INIT" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')
 tools=$(_resp "$out" 1 | jq -c .result.tools)
-_test_eq "21 tools" "21" "$(printf '%s' "$tools" | jq length)"
-_test_eq "all names" "config_get,deploy,doctor,explain,fleet_deploy,fleet_history,fleet_list,fleet_logs,fleet_restart,fleet_rollback,fleet_status,fleet_test,history,hooks_approve,hooks_status,logs,project_info,restart,rollback,setup_preview,status" \
+_test_eq "30 tools" "30" "$(printf '%s' "$tools" | jq length)"
+_test_eq "all names" "abort,config_get,deploy,doctor,env_check,env_diff,env_history,env_list,explain,flag_list,flag_set,fleet_deploy,fleet_history,fleet_list,fleet_logs,fleet_restart,fleet_rollback,fleet_status,fleet_test,history,hooks_approve,hooks_status,logs,project_info,promote,restart,rollback,rollout_status,setup_preview,status" \
   "$(printf '%s' "$tools" | jq -r 'map(.name) | sort | join(",")')"
 _test "every inputSchema is a closed object schema" bash -c 'printf "%s" "$1" | jq -e "all(.[]; .inputSchema.type == \"object\" and (.inputSchema.properties | type) == \"object\" and .inputSchema.additionalProperties == false and ((.inputSchema.required // []) - (.inputSchema.properties | keys) | length == 0))" >/dev/null' _ "$tools"
 _test "every tool has outputSchema of type object" bash -c 'printf "%s" "$1" | jq -e "all(.[]; .outputSchema.type == \"object\")" >/dev/null' _ "$tools"
 _test "every tool has all four annotation hints" bash -c 'printf "%s" "$1" | jq -e "all(.[]; .annotations | (.readOnlyHint|type) == \"boolean\" and (.destructiveHint|type) == \"boolean\" and (.idempotentHint|type) == \"boolean\" and (.openWorldHint|type) == \"boolean\")" >/dev/null' _ "$tools"
-_test_eq "read-only tools" "config_get,doctor,explain,fleet_history,fleet_list,fleet_logs,fleet_status,fleet_test,history,hooks_status,logs,project_info,setup_preview,status" \
+_test_eq "read-only tools" "config_get,doctor,env_check,env_diff,env_history,env_list,explain,flag_list,fleet_history,fleet_list,fleet_logs,fleet_status,fleet_test,history,hooks_status,logs,project_info,rollout_status,setup_preview,status" \
   "$(printf '%s' "$tools" | jq -r '[.[] | select(.annotations.readOnlyHint) | .name] | sort | join(",")')"
-_test_eq "destructive tools" "deploy,fleet_deploy,fleet_restart,fleet_rollback,restart,rollback" \
+_test_eq "destructive tools" "abort,deploy,flag_set,fleet_deploy,fleet_restart,fleet_rollback,promote,restart,rollback" \
   "$(printf '%s' "$tools" | jq -r '[.[] | select(.annotations.destructiveHint) | .name] | sort | join(",")')"
 _test_eq "deploy dry_run defaults to true" "true" "$(printf '%s' "$tools" | jq '.[] | select(.name=="deploy") | .inputSchema.properties.dry_run.default')"
 _test_contains "action tools say how to enable" "--allow-actions" "$(printf '%s' "$tools" | jq -r '.[] | select(.name=="rollback") | .description')"
 _test "no internal fields leak" bash -c 'printf "%s" "$1" | jq -e "all(.[]; has(\"_action\") | not)" >/dev/null' _ "$tools"
-_test "--list-tools prints the same list" bash -c '[[ "$("$1" --list-tools 2>/dev/null | jq length)" == 21 ]]' _ "$MCP"
+_test_eq "idempotent actions" "abort,flag_set,hooks_approve" "$(printf '%s' "$tools" | jq -r '[.[] | select(.annotations.readOnlyHint | not) | select(.annotations.idempotentHint) | .name] | sort | join(",")')"
+_test_eq "closed-world actions" "flag_set,hooks_approve" "$(printf '%s' "$tools" | jq -r '[.[] | select(.annotations.readOnlyHint | not) | select(.annotations.openWorldHint | not) | .name] | sort | join(",")')"
+_test_eq "promote to is 1-100" "1-100" "$(printf '%s' "$tools" | jq -r '.[] | select(.name=="promote") | .inputSchema.properties.to | "\(.minimum)-\(.maximum)"')"
+_test "--list-tools prints the same list" bash -c '[[ "$("$1" --list-tools 2>/dev/null | jq length)" == 30 ]]' _ "$MCP"
 
 # ── Read tools ──
 echo "  read tools"
@@ -243,9 +246,9 @@ out=$(_mcp "${P[@]}" -- "$INIT" '{"jsonrpc":"2.0","id":1,"method":"resources/lis
   '{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"muster://fleet"}}' \
   '{"jsonrpc":"2.0","id":9,"method":"resources/read","params":{"uri":"muster://services/nope"}}' \
   '{"jsonrpc":"2.0","id":10,"method":"resources/read","params":{"uri":"file:///etc/passwd"}}')
-_test_contains "list has fixed resources" "muster://project muster://config muster://history muster://fleet" "$(_resp "$out" 1 | jq -r '[.result.resources[].uri] | join(" ")')"
+_test_contains "list has fixed resources" "muster://project muster://config muster://history muster://fleet muster://rollouts" "$(_resp "$out" 1 | jq -r '[.result.resources[].uri] | join(" ")')"
 _test_contains "list has per-service resources" "muster://services/api" "$(_resp "$out" 1 | jq -r '[.result.resources[].uri] | join(" ")')"
-_test_eq "templates" "muster://services/{name},muster://logs/{service}" "$(_resp "$out" 2 | jq -r '[.result.resourceTemplates[].uriTemplate] | join(",")')"
+_test_eq "templates" "muster://services/{name},muster://logs/{service},muster://env/{env}" "$(_resp "$out" 2 | jq -r '[.result.resourceTemplates[].uriTemplate] | join(",")')"
 _test_eq "project resource" "mcpfix" "$(_resp "$out" 3 | jq -r '.result.contents[0].text | fromjson | .project')"
 _test_eq "project mime" "application/json" "$(_resp "$out" 3 | jq -r '.result.contents[0].mimeType')"
 _test_not_contains "config resource redacted" "pw@db" "$(_resp "$out" 4)"
@@ -270,7 +273,7 @@ out=$(_mcp "${P[@]}" -- "$INIT" '{"jsonrpc":"2.0","id":1,"method":"prompts/list"
   '{"jsonrpc":"2.0","id":6,"method":"prompts/get","params":{"name":"rollback_plan","arguments":{"service":"nope"}}}' \
   '{"jsonrpc":"2.0","id":7,"method":"prompts/get","params":{"name":"nope"}}' \
   '{"jsonrpc":"2.0","id":8,"method":"completion/complete","params":{"ref":{"type":"ref/prompt","name":"rollback_plan"},"argument":{"name":"service","value":"a"}}}')
-_test_eq "three prompts" "deploy_checklist,diagnose_failure,rollback_plan" "$(_resp "$out" 1 | jq -r '[.result.prompts[].name] | sort | join(",")')"
+_test_eq "four prompts" "deploy_checklist,diagnose_failure,rollback_plan,rollout_review" "$(_resp "$out" 1 | jq -r '[.result.prompts[].name] | sort | join(",")')"
 _test_contains "diagnose mentions service" '"api"' "$(_resp "$out" 2 | jq -r '.result.messages[0].content.text')"
 _test_eq "messages are user text" "user|text" "$(_resp "$out" 2 | jq -r '.result.messages[0] | "\(.role)|\(.content.type)"')"
 _test_contains "checklist uses services" '["api","web"]' "$(_resp "$out" 3 | jq -r '.result.messages[0].content.text')"
@@ -297,6 +300,140 @@ _test "returns well before the hook would finish" bash -c '(( $1 < 8 ))' _ "$ela
 sleep 7
 _test "hook process tree was killed" bash -c '[[ ! -f "$1/slow-finished" ]]' _ "$TMP"
 _test "deploy lock released" bash -c '[[ ! -e "$1/p/.muster/deploy.lock" ]]' _ "$TMP"
+
+# ── muster env / flags ──
+echo "  env and flags"
+CRYPT="${MUSTER_CRYPT_BIN:-$(command -v muster-crypt 2>/dev/null || true)}"
+EP="$TMP/envp"
+mkdir -p "$EP" && (cd "$EP" && git init -q && printf '{"project":"envp","services":{"api":{"name":"API","health":{"enabled":false}}},"deploy_order":["api"]}\n' > muster.json)
+SECRET="Sup3r-s3cret-$RANDOM-zz"
+CFGVAL="cfgval-$RANDOM-unique"
+(
+  cd "$EP" || exit 1
+  export MUSTER_CRYPT_BIN="$CRYPT"
+  "$M" env init --no-guard --envs local,production --yes >/dev/null 2>&1
+  "$M" env set "API_HOST=$CFGVAL" >/dev/null 2>&1
+  "$M" env set "API_HOST=prod-$CFGVAL" --env production >/dev/null 2>&1
+  if [[ -n "$CRYPT" ]]; then
+    printf '%s' "$SECRET" | "$M" env set DB_PASSWORD --secret --stdin >/dev/null 2>&1
+    printf '%s-prod' "$SECRET" | "$M" env set DB_PASSWORD --secret --stdin --env production >/dev/null 2>&1
+  fi
+  jq '.keys.REQUIRED_ONE = {"type": "string", "required": ["production"]}' muster.env.schema.json > s.tmp && mv s.tmp muster.env.schema.json
+  "$M" flag set beta on --env production >/dev/null 2>&1
+)
+EPA=(--project "$EP")
+out=$(MUSTER_CRYPT_BIN="$CRYPT" _mcp "${EPA[@]}" -- "$INIT" "$(_call 1 env_list)" "$(_call 2 env_check)" "$(_call 3 env_check '{"env":"production"}')" \
+  "$(_call 4 env_diff '{"a":"local","b":"production"}')" "$(_call 5 env_history)" "$(_call 6 env_history '{"key":"DB_PASSWORD"}')" \
+  "$(_call 7 flag_list '{"env":"production"}')" "$(_call 8 env_list '{"env":"Bad Env"}')" "$(_call 9 env_diff '{"a":"local"}')" \
+  '{"jsonrpc":"2.0","id":10,"method":"resources/read","params":{"uri":"muster://env/production"}}' \
+  '{"jsonrpc":"2.0","id":11,"method":"resources/list"}' \
+  '{"jsonrpc":"2.0","id":12,"method":"resources/read","params":{"uri":"muster://env/nope"}}' \
+  "$(_call 13 flag_set '{"name":"beta","value":"off","env":"production"}')" "$(_call 14 flag_set '{"name":"beta","value":"off"}')" \
+  "$(_call 15 flag_set '{"name":"beta","value":"off","local":true}')" \
+  '{"jsonrpc":"2.0","id":16,"method":"completion/complete","params":{"ref":{"type":"ref/resource","uri":"muster://env/{env}"},"argument":{"name":"env","value":"pro"}}}')
+r=$(_resp "$out" 1)
+_test_eq "env_list keys (names only)" "API_HOST" "$(printf '%s' "$r" | jq -r '[.result.structuredContent.keys[].key] | map(select(. == "API_HOST")) | join(",")')"
+_test_eq "env_list has no value fields" "false" "$(printf '%s' "$r" | jq -r '[.result.structuredContent.keys[] | has("value") or has("fingerprint")] | any')"
+_test_not_contains "env_list never returns config values" "$CFGVAL" "$r"
+_test_eq "env_check local ok" "true" "$(_resp "$out" 2 | jq -r .result.structuredContent.ok)"
+r=$(_resp "$out" 3)
+_test_eq "env_check failing env is a result, not a tool error" "false|false" "$(printf '%s' "$r" | jq -r '"\(.result.isError)|\(.result.structuredContent.ok)"')"
+_test_contains "env_check names the missing key" "REQUIRED_ONE" "$(printf '%s' "$r" | jq -r '.result.structuredContent.errors[].key')"
+r=$(_resp "$out" 4)
+_test_eq "env_diff: config changed" "changed" "$(printf '%s' "$r" | jq -r '.result.structuredContent.keys[] | select(.key == "API_HOST") | .status')"
+_test_eq "env_history events" "true" "$(_resp "$out" 5 | jq -r '.result.structuredContent.total > 0')"
+_test_eq "flag_list" "beta=true" "$(_resp "$out" 7 | jq -r '.result.structuredContent.flags[] | "\(.name)=\(.value)"')"
+_test_contains "bad env name rejected by schema" "invalid value" "$(_resp "$out" 8 | jq -r .result.content[0].text)"
+_test_contains "env_diff needs b" "b: required" "$(_resp "$out" 9 | jq -r .result.content[0].text)"
+_test_eq "env resource: names/types" "API_HOST" "$(_resp "$out" 10 | jq -r '.result.contents[0].text | fromjson | [.keys[].key] | map(select(. == "API_HOST")) | join(",")')"
+_test_not_contains "env resource has no values" "prod-$CFGVAL" "$(_resp "$out" 10)"
+_test_contains "env resources listed" "muster://env/local muster://env/production" "$(_resp "$out" 11 | jq -r '[.result.resources[].uri] | join(" ")')"
+_test_eq "unknown env resource → not found" "-32002" "$(_resp "$out" 12 | jq -r .error.code)"
+_test_eq "flag_set on a shared env needs --allow-actions" "actions_disabled" "$(_resp "$out" 13 | jq -r .result.structuredContent.error)"
+_test_eq "flag_set without env on a read-only server: disabled" "actions_disabled" "$(_resp "$out" 14 | jq -r .result.structuredContent.error)"
+_test_eq "local flag override allowed read-only" "true|false|true" "$(_resp "$out" 15 | jq -r '.result.structuredContent | "\(.ok)|\(.value)|\(.local)"')"
+_test_eq "production flag unchanged" "true" "$(jq -r '.flags.beta.variants[.flags.beta.defaultVariant]' "$EP/.muster/env/production.flags.json")"
+_test_eq "completion of env names" "production" "$(_resp "$out" 16 | jq -r '.result.completion.values | join(",")')"
+if [[ -n "$CRYPT" ]]; then
+  _test_eq "env_list marks the secret" "true" "$(_resp "$out" 1 | jq -r '.result.structuredContent.keys[] | select(.key == "DB_PASSWORD") | .secret')"
+  _test_eq "env_check decrypted secrets" "true" "$(_resp "$out" 2 | jq -r .result.structuredContent.decrypted)"
+  _test_eq "env_diff: secret value null" "null|null" "$(_resp "$out" 4 | jq -r '.result.structuredContent.keys[] | select(.key == "DB_PASSWORD") | "\(.a)|\(.b)"')"
+  _test_eq "env_history: secret changes carry fingerprints only" "true" "$(_resp "$out" 6 | jq -r '[.result.structuredContent.events[].changes[] | select(.key == "DB_PASSWORD") | .after | keys == ["fp"]] | all')"
+else
+  echo "  (secret tests skipped: set MUSTER_CRYPT_BIN or put muster-crypt on PATH)"
+fi
+_test_not_contains "no secret value in any MCP output" "$SECRET" "$out"
+out=$(MUSTER_CRYPT_BIN="$CRYPT" _mcp "${EPA[@]}" --allow-actions -- "$INIT" "$(_call 1 flag_set '{"name":"beta","value":"off","env":"production"}')" \
+  "$(_call 2 flag_set '{"name":"limit","value":"-5","env":"production"}')" "$(_call 3 flag_set '{"name":"bad name","value":"on","env":"production"}')" \
+  "$(_call 4 flag_set '{"name":"beta","value":"off"}')")
+_test_contains "flag_set without env or local refused" "Name the environment" "$(_resp "$out" 4 | jq -r .result.content[0].text)"
+_test_eq "flag_set with --allow-actions" "true|false|true" "$(_resp "$out" 1 | jq -r '.result.structuredContent | "\(.ok)|\(.value)|\(.before)"')"
+_test_eq "production flag changed" "false" "$(jq -r '.flags.beta.variants[.flags.beta.defaultVariant]' "$EP/.muster/env/production.flags.json")"
+_test_eq "values starting with - are values" "-5" "$(_resp "$out" 2 | jq -r '.result.structuredContent.value')"
+_test_contains "bad flag name rejected by schema" "invalid value" "$(_resp "$out" 3 | jq -r .result.content[0].text)"
+_test_contains "flag_set recorded in env history" "flag_set" "$(tail -1 "$EP/.muster/env/history.jsonl" 2>/dev/null)"
+out=$(_mcp "${P[@]}" -- "$INIT" "$(_call 1 env_list)")
+_test_contains "env tools without a store explain" "muster env init" "$(_resp "$out" 1 | jq -r .result.content[0].text)"
+
+# ── Rollouts (stateful fake kubectl) ──
+echo "  rollouts"
+export KUBE_STATE="$TMP/kube"
+_mock_kube_cluster
+_kube_seed_deployment acme-api prod registry/api:v1 4 api
+_kube_seed_service acme-api prod api
+RP="$TMP/rollp"
+mkdir -p "$RP/.muster/hooks/api"
+cat > "$RP/muster.json" <<'J'
+{"project":"acme","deploy_order":["api"],"services":{"api":{"name":"API","k8s":{"deployment":"acme-api","namespace":"prod"},"health":{"type":"command","enabled":true},"strategy":{"type":"canary","steps":[25,50,100],"pause":"manual","drain_seconds":0,"analysis":{"interval_seconds":1,"max_failures":1}}}}}
+J
+cat > "$RP/.muster/hooks/api/deploy.sh" <<'H'
+#!/usr/bin/env bash
+set -euo pipefail
+kubectl set image "deployment/${MUSTER_K8S_DEPLOYMENT}" "api=registry/api:${MUSTER_IMAGE_TAG}" -n "$MUSTER_K8S_NAMESPACE"
+echo "deployed"
+H
+printf '#!/usr/bin/env bash\nexit 0\n' > "$RP/.muster/hooks/api/health.sh"
+chmod +x "$RP/.muster/hooks/api/"*.sh
+(
+  cd "$RP" || exit 1
+  "$M" hooks approve --yes >/dev/null 2>&1
+  # the deploy-scoped token the --allow-actions tests above minted
+  MUSTER_TOKEN="$(cat "$HOME/.muster/mcp/deploy-token")" "$M" deploy api --version v2 --json --no-preflight >/dev/null 2>&1
+)
+RPA=(--project "$RP")
+out=$(_mcp "${RPA[@]}" -- "$INIT" "$(_call 1 rollout_status)" "$(_call 2 rollout_status '{"service":"api"}')" \
+  '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"muster://rollouts"}}' \
+  '{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"muster://services/api"}}' \
+  '{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"rollout_review","arguments":{"service":"api"}}}' \
+  '{"jsonrpc":"2.0","id":6,"method":"prompts/get","params":{"name":"rollout_review","arguments":{}}}' \
+  "$(_call 7 promote '{"service":"api"}')" "$(_call 8 abort '{"service":"api"}')" "$(_call 9 rollout_status '{"service":"nope"}')")
+r=$(_resp "$out" 1)
+_test_eq "rollout_status: paused canary" "paused|canary|25" "$(printf '%s' "$r" | jq -r '.result.structuredContent.services.api | "\(.state)|\(.strategy)|\(.weight)"')"
+_test_eq "rollout_status: next gate" "manual/50" "$(printf '%s' "$r" | jq -r '.result.structuredContent.services.api.next_gate | "\(.type)/\(.next_weight)"')"
+_test_eq "rollout_status: versions" "v1,v2" "$(_resp "$out" 2 | jq -r '[.result.structuredContent.services.api.versions[].version] | join(",")')"
+_test_eq "rollouts resource" "paused" "$(_resp "$out" 3 | jq -r '.result.contents[0].text | fromjson | .services.api.state')"
+_test_eq "service resource has rollout + version" "paused|v1|canary" "$(_resp "$out" 4 | jq -r '.result.contents[0].text | fromjson | "\(.rollout.state)|\(.version)|\(.strategy)"')"
+r=$(_resp "$out" 5)
+_test_contains "rollout_review recommends promote or abort" "promote or abort" "$(printf '%s' "$r" | jq -r '.result.messages[0].content.text')"
+_test_contains "rollout_review never acts without approval" "Do NOT call promote or abort" "$(printf '%s' "$r" | jq -r '.result.messages[0].content.text')"
+_test_contains "rollout_review carries the rollout state" '"state":"paused"' "$(printf '%s' "$r" | jq -r '.result.messages[1].content.text')"
+_test_eq "rollout_review needs a service" "-32602" "$(_resp "$out" 6 | jq -r .error.code)"
+_test_eq "promote refused read-only" "actions_disabled" "$(_resp "$out" 7 | jq -r .result.structuredContent.error)"
+_test_eq "abort refused read-only" "actions_disabled" "$(_resp "$out" 8 | jq -r .result.structuredContent.error)"
+_test_contains "rollout_status validates the service" "Unknown service" "$(_resp "$out" 9 | jq -r .result.content[0].text)"
+_test_eq "still at 25%" "1" "$(_kube_get deployment acme-api-canary prod | jq -r .spec.replicas)"
+out=$(_mcp "${RPA[@]}" --allow-actions -- "$INIT" "$(_call 1 promote '{"service":"api","to":50,"full":true}')" "$(_call 2 promote '{"service":"api","to":50}')")
+_test_contains "promote: to and full rejected" "either to or full" "$(_resp "$out" 1 | jq -r .result.content[0].text)"
+r=$(_resp "$out" 2)
+_test_eq "promote --to 50" "false|paused" "$(printf '%s' "$r" | jq -r '"\(.result.isError)|\(.result.structuredContent.events | map(select(.event == "done")) | last | .status)"')"
+_test_eq "50%: canary=2" "2" "$(_kube_get deployment acme-api-canary prod | jq -r .spec.replicas)"
+_test_contains "promote events include traffic_shift" "traffic_shift" "$(printf '%s' "$r" | jq -r '[.result.structuredContent.events[].event] | join(",")')"
+out=$(_mcp "${RPA[@]}" --allow-actions -- "$INIT" "$(_call 1 abort '{"service":"api"}')")
+_test_eq "abort" "false|aborted" "$(_resp "$out" 1 | jq -r '"\(.result.isError)|\(.result.structuredContent.events | map(select(.event == "done")) | last | .status)"')"
+_test_eq "canary scaled to 0" "0" "$(_kube_get deployment acme-api-canary prod | jq -r .spec.replicas)"
+out2=$(_mcp "${RPA[@]}" --allow-actions -- "$INIT" "$(_call 2 abort '{"service":"api"}')")
+_test_contains "second abort: no rollout" "no_rollout" "$(_resp "$out2" 2 | jq -r .result.content[1].text)"
+_test_eq "history records source mcp" "mcp" "$(grep '"action":"abort"' "$RP/.muster/logs/deploy-events.log" | tail -1 | jq -r .source)"
 
 # ── Project from cwd / env ──
 echo "  project resolution"
@@ -340,7 +477,7 @@ out=$("$M" mcp install nope 2>&1) && rc=0 || rc=$?
 _test_eq "unknown client" "1" "$rc"
 out=$("$M" mcp doctor 2>&1) && rc=0 || rc=$?
 _test_eq "doctor passes" "0" "$rc"
-_test_contains "doctor lists tools" "21 tools" "$out"
+_test_contains "doctor lists tools" "30 tools" "$out"
 out=$("$M" mcp doctor --json 2>/dev/null)
 _test_eq "doctor --json ok" "true" "$(printf '%s' "$out" | jq -r .ok)"
 

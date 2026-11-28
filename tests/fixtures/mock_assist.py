@@ -8,6 +8,8 @@ MODE env:
   401       POST /sessions -> 401
   dropped   stream ends without turn_end
   remote    (muster ask --server) every read tool, then every action tool
+  rollout   muster_rollout_status reads + bad promote inputs, then promote/abort (service api)
+  remoteroll  same as rollout for service web (muster ask --server)
 Every request body is appended to $LOG as {"path", "auth", "body"} lines.
 """
 import json
@@ -137,6 +139,27 @@ class H(BaseHTTPRequestHandler):
                                                         "new_content": "#!/usr/bin/env bash\n"}, "action"),
                         end("tool_use")])
                 return self.stream([text("All good on the server."), end("end_turn")])
+            if MODE in ("rollout", "remoteroll"):
+                svc = "api" if MODE == "rollout" else "web"
+                def rq(i, nm, inp, kind="read"):
+                    return ev({"type": "tool_request", "tool_use_id": i, "name": nm, "kind": kind,
+                               "summary": nm + " " + json.dumps(inp), "input": inp})
+                if n == 1:
+                    return self.stream([
+                        rq("ro1", "muster_rollout_status", {"service": svc}),
+                        rq("ro2", "muster_rollout_status", {}),
+                        rq("ro3", "muster_rollout_status", {"service": "nope"}),
+                        rq("ro4", "muster_promote", {"service": svc, "to": 500}, "action"),
+                        rq("ro5", "muster_promote", {"service": svc, "to": 50, "full": True}, "action"),
+                        rq("ro6", "muster_promote", {"service": svc, "to": "50; rm -rf /"}, "action"),
+                        end("tool_use")])
+                if n == 2:
+                    return self.stream([
+                        rq("pa1", "muster_promote", {"service": svc, "to": 50}, "action"),
+                        rq("pa2", "muster_abort", {"service": svc}, "action"),
+                        rq("pa3", "muster_promote", {"service": svc, "full": True}, "read"),
+                        end("tool_use")])
+                return self.stream([text("Rollout reviewed."), end("end_turn")])
             if MODE == "badtools":
                 if n == 1:
                     return self.stream([
