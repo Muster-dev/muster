@@ -569,7 +569,7 @@ channel.
 
 ```json
 {"ok": true, "channels": [{"type": "slack", "name": "#deploys", "ok": true},
-                          {"type": "email", "name": "ops@example.com", "ok": false, "error": "bounced"}]}
+                          {"type": "webhook", "name": "pager", "ok": false, "error": "HTTP 500"}]}
 ```
 
 Errors as for `cloud activity`, plus `no_channels` (nothing configured; `hint`

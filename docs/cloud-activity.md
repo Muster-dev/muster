@@ -5,7 +5,7 @@ When this machine is signed in to Fleet Cloud (`muster cloud login`, or
 promote and abort**, including `muster fleet deploy|rollback|restart`, sends
 one small event to your Fleet Cloud dashboard. The dashboard uses these
 events for the activity feed and, on Muster Pro, for alerts (Slack, Discord,
-email, webhooks).
+webhooks).
 
 ```
 $ muster deploy api
@@ -198,7 +198,7 @@ alert to every alert channel configured for the account and replies:
 
 ```json
 {"ok": true, "channels": [{"type": "slack", "name": "#deploys", "ok": true},
-                          {"type": "email", "name": "ops@example.com", "ok": false, "error": "bounced"}]}
+                          {"type": "webhook", "name": "pager", "ok": false, "error": "HTTP 500"}]}
 ```
 
 | Response | CLI |

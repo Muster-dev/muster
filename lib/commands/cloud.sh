@@ -836,7 +836,7 @@ _cloud_notify() {
       echo "Usage: muster cloud notify test [--json]"
       echo ""
       echo "Ask Fleet Cloud to send a test alert to every alert channel set up"
-      echo "for your account (Slack, Discord, email, webhooks). Muster Pro."
+      echo "for your account (Slack, Discord, webhooks). Muster Pro."
       [[ -z "$sub" ]] && return 1
       return 0
       ;;
