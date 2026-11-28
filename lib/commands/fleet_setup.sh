@@ -366,7 +366,7 @@ cmd_fleet_setup() {
             printf '%b\n' "  ${ACCENT}Current roster:${RESET}"
           fi
           fleet_cfg_project_load "$_fleet_name" "$_ex_grp" "$_ex_proj"
-          printf '%b\n' "    ${GREEN}*${RESET} ${BOLD}${_ex_proj}${RESET}  ${DIM}${_FP_USER}@${_FP_HOST}${RESET}"
+          printf '%b\n' "    ${GREEN}✓${RESET} ${BOLD}${_ex_proj}${RESET}  ${DIM}${_FP_USER}@${_FP_HOST}${RESET}"
           _existing_count=$(( _existing_count + 1 ))
         done
       done
@@ -479,7 +479,7 @@ cmd_fleet_setup() {
                 stop_spinner
 
                 if [[ "$_ssh_ok" == "true" ]]; then
-                  printf '%b\n' "  ${GREEN}*${RESET} ${BOLD}${_im_name}${RESET} reporting for duty  ${DIM}${_im_user}@${_im_host}${RESET}"
+                  printf '%b\n' "  ${GREEN}✓${RESET} ${BOLD}${_im_name}${RESET} reporting for duty  ${DIM}${_im_user}@${_im_host}${RESET}"
                 else
                   printf '%b\n' "  ${YELLOW}!${RESET} ${BOLD}${_im_name}${RESET} not responding  ${DIM}${_im_user}@${_im_host}${RESET}"
                 fi
@@ -620,9 +620,9 @@ cmd_fleet_setup() {
     stop_spinner
 
     if [[ "$_ssh_ok" == "true" ]]; then
-      printf '%b\n' "  ${GREEN}*${RESET} ${BOLD}${_m_name}${RESET} reporting for duty"
+      printf '%b\n' "  ${GREEN}✓${RESET} ${BOLD}${_m_name}${RESET} reporting for duty"
     else
-      printf '%b\n' "  ${RED}x${RESET} ${BOLD}${_m_name}${RESET} not responding"
+      printf '%b\n' "  ${RED}✗${RESET} ${BOLD}${_m_name}${RESET} not responding"
       printf '%b\n' "  ${DIM}Enlisted anyway. Fix connectivity before deploy.${RESET}"
     fi
 
@@ -683,23 +683,23 @@ cmd_fleet_setup() {
     if [[ "$_detected" == "true" ]]; then
       # Show recon results
       printf '%b\n' "  ${ACCENT}Recon report:${RESET}"
-      printf '%b\n' "  ${GREEN}*${RESET} Comms established ${DIM}(SSH OK)${RESET}"
+      printf '%b\n' "  ${GREEN}✓${RESET} Comms established ${DIM}(SSH OK)${RESET}"
 
       if [[ "$_DETECT_MUSTER" == "yes" ]]; then
-        printf '%b\n' "  ${GREEN}*${RESET} Muster already deployed on target"
+        printf '%b\n' "  ${GREEN}✓${RESET} Muster already deployed on target"
       fi
 
       case "$_DETECT_STACK" in
-        compose) printf '%b\n' "  ${GREEN}*${RESET} Docker Compose on deck" ;;
-        k8s)     printf '%b\n' "  ${GREEN}*${RESET} Kubernetes cluster detected" ;;
-        docker)  printf '%b\n' "  ${GREEN}*${RESET} Docker engine running" ;;
+        compose) printf '%b\n' "  ${GREEN}✓${RESET} Docker Compose on deck" ;;
+        k8s)     printf '%b\n' "  ${GREEN}✓${RESET} Kubernetes cluster detected" ;;
+        docker)  printf '%b\n' "  ${GREEN}✓${RESET} Docker engine running" ;;
         bare)    printf '%b\n' "  ${DIM}  No container runtime found (bare metal)${RESET}" ;;
       esac
 
       if (( ${#_DETECT_PATHS[@]} > 0 )); then
         local _pi=0
         while (( _pi < ${#_DETECT_PATHS[@]} )); do
-          printf '%b\n' "  ${GREEN}*${RESET} Project found at ${DIM}${_DETECT_PATHS[$_pi]}${RESET}"
+          printf '%b\n' "  ${GREEN}✓${RESET} Project found at ${DIM}${_DETECT_PATHS[$_pi]}${RESET}"
           _pi=$((_pi + 1))
         done
       fi
@@ -817,7 +817,7 @@ cmd_fleet_setup() {
 
         echo ""
         if (( ${#_svc_names[@]} > 0 )); then
-          printf '%b\n' "  ${GREEN}*${RESET} Battle plans generated:"
+          printf '%b\n' "  ${GREEN}✓${RESET} Battle plans generated:"
           local _gi=0
           while (( _gi < ${#_svc_names[@]} )); do
             printf '%b\n' "    ${ACCENT}>${RESET} ${_svc_names[$_gi]}/"
@@ -1024,7 +1024,7 @@ cmd_fleet_setup() {
 
       # Scout deployment summary
       if (( ${#_scout_deployed[@]} > 0 )); then
-        printf '%b\n' "  ${GREEN}*${RESET} ${#_scout_deployed[@]} scout(s) deployed and reporting"
+        printf '%b\n' "  ${GREEN}✓${RESET} ${#_scout_deployed[@]} scout(s) deployed and reporting"
       fi
       if (( ${#_scout_failed[@]} > 0 )); then
         printf '%b\n' "  ${YELLOW}!${RESET} ${#_scout_failed[@]} scout(s) failed to deploy:"

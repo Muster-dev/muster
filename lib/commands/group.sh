@@ -659,7 +659,7 @@ _group_cmd_add() {
                 break
               fi
 
-              printf '\r  %bi%b Waiting for acceptance (%ds)... ' "${ACCENT}" "${RESET}" "$_poll_elapsed"
+              printf '\r  %b›%b Waiting for acceptance (%ds)... ' "${ACCENT}" "${RESET}" "$_poll_elapsed"
               sleep 3
             done
             trap - INT

@@ -27,7 +27,7 @@ _relay_guard_validate_command() {
   # Command must not be empty
   if [[ -z "$command" ]]; then
     _relay_guard_log_rejection "empty command" "" "$service"
-    printf '%b  %bx%b relay guard: empty command rejected\n' "" "$RED" "$RESET" >&2
+    printf '%b  %b✗%b relay guard: empty command rejected\n' "" "$RED" "$RESET" >&2
     return 1
   fi
 
@@ -43,7 +43,7 @@ _relay_guard_validate_command() {
 
   if [[ "$_allowed" == "false" ]]; then
     _relay_guard_log_rejection "unknown command" "$command" "$service"
-    printf '%b  %bx%b relay guard: command %s not in allowlist\n' "" "$RED" "$RESET" "$command" >&2
+    printf '%b  %b✗%b relay guard: command %s not in allowlist\n' "" "$RED" "$RESET" "$command" >&2
     return 1
   fi
 
@@ -68,14 +68,14 @@ _relay_guard_validate_service() {
   # Must not be empty
   if [[ -z "$service" ]]; then
     _relay_guard_log_rejection "empty service name" "" ""
-    printf '%b  %bx%b relay guard: empty service name\n' "" "$RED" "$RESET" >&2
+    printf '%b  %b✗%b relay guard: empty service name\n' "" "$RED" "$RESET" >&2
     return 1
   fi
 
   # Length limit (64 chars is generous for a service name)
   if (( ${#service} > 64 )); then
     _relay_guard_log_rejection "service name too long (${#service} chars)" "" "$service"
-    printf '%b  %bx%b relay guard: service name exceeds 64 characters\n' "" "$RED" "$RESET" >&2
+    printf '%b  %b✗%b relay guard: service name exceeds 64 characters\n' "" "$RED" "$RESET" >&2
     return 1
   fi
 
@@ -83,7 +83,7 @@ _relay_guard_validate_service() {
   # Using grep -q with ERE; fall back to bash pattern if grep unavailable
   if printf '%s' "$service" | grep -qE '[^a-z0-9_-]'; then
     _relay_guard_log_rejection "invalid service name chars" "" "$service"
-    printf '%b  %bx%b relay guard: service name contains invalid characters (allowed: a-z 0-9 _ -)\n' "" "$RED" "$RESET" >&2
+    printf '%b  %b✗%b relay guard: service name contains invalid characters (allowed: a-z 0-9 _ -)\n' "" "$RED" "$RESET" >&2
     return 1
   fi
 
@@ -91,7 +91,7 @@ _relay_guard_validate_service() {
   case "$service" in
     *..*)
       _relay_guard_log_rejection "path traversal in service name" "" "$service"
-      printf '%b  %bx%b relay guard: service name contains path traversal\n' "" "$RED" "$RESET" >&2
+      printf '%b  %b✗%b relay guard: service name contains path traversal\n' "" "$RED" "$RESET" >&2
       return 1
       ;;
   esac
@@ -112,7 +112,7 @@ _relay_guard_sanitize_arg() {
   case "$arg" in
     *$'\x00'*)
       _relay_guard_log_rejection "null byte in argument" "" ""
-      printf '%b  %bx%b relay guard: argument contains null byte\n' "" "$RED" "$RESET" >&2
+      printf '%b  %b✗%b relay guard: argument contains null byte\n' "" "$RED" "$RESET" >&2
       return 1
       ;;
   esac
@@ -121,7 +121,7 @@ _relay_guard_sanitize_arg() {
   case "$arg" in
     *$'\n'*|*$'\r'*)
       _relay_guard_log_rejection "newline in argument" "" ""
-      printf '%b  %bx%b relay guard: argument contains newline\n' "" "$RED" "$RESET" >&2
+      printf '%b  %b✗%b relay guard: argument contains newline\n' "" "$RED" "$RESET" >&2
       return 1
       ;;
   esac
@@ -130,7 +130,7 @@ _relay_guard_sanitize_arg() {
   case "$arg" in
     *../*)
       _relay_guard_log_rejection "path traversal in argument" "" ""
-      printf '%b  %bx%b relay guard: argument contains path traversal\n' "" "$RED" "$RESET" >&2
+      printf '%b  %b✗%b relay guard: argument contains path traversal\n' "" "$RED" "$RESET" >&2
       return 1
       ;;
   esac
@@ -138,7 +138,7 @@ _relay_guard_sanitize_arg() {
   # Reject shell metacharacters: ; | & ` $ ( ) { } < >
   if printf '%s' "$arg" | grep -qE '[;|&`$(){}<>]'; then
     _relay_guard_log_rejection "shell metacharacter in argument" "" ""
-    printf '%b  %bx%b relay guard: argument contains shell metacharacters\n' "" "$RED" "$RESET" >&2
+    printf '%b  %b✗%b relay guard: argument contains shell metacharacters\n' "" "$RED" "$RESET" >&2
     return 1
   fi
 
@@ -157,14 +157,14 @@ _relay_guard_validate_hook() {
   # Must not be empty
   if [[ -z "$hook_path" || -z "$project_dir" ]]; then
     _relay_guard_log_rejection "empty hook path or project dir" "" ""
-    printf '%b  %bx%b relay guard: hook path or project dir is empty\n' "" "$RED" "$RESET" >&2
+    printf '%b  %b✗%b relay guard: hook path or project dir is empty\n' "" "$RED" "$RESET" >&2
     return 1
   fi
 
   # Hook file must exist
   if [[ ! -f "$hook_path" ]]; then
     _relay_guard_log_rejection "hook file not found" "$hook_path" ""
-    printf '%b  %bx%b relay guard: hook file not found: %s\n' "" "$RED" "$RESET" "$hook_path" >&2
+    printf '%b  %b✗%b relay guard: hook file not found: %s\n' "" "$RED" "$RESET" "$hook_path" >&2
     return 1
   fi
 
@@ -181,7 +181,7 @@ _relay_guard_validate_hook() {
       ;;
     *)
       _relay_guard_log_rejection "hook path escapes hooks directory" "$hook_path" ""
-      printf '%b  %bx%b relay guard: hook path is outside .muster/hooks/\n' "" "$RED" "$RESET" >&2
+      printf '%b  %b✗%b relay guard: hook path is outside .muster/hooks/\n' "" "$RED" "$RESET" >&2
       return 1
       ;;
   esac
@@ -201,7 +201,7 @@ _relay_guard_validate_hook() {
 
   if [[ "$_file_uid" != "$_current_uid" ]]; then
     _relay_guard_log_rejection "hook not owned by current user (uid ${_file_uid} != ${_current_uid})" "$hook_path" ""
-    printf '%b  %bx%b relay guard: hook file is not owned by current user\n' "" "$RED" "$RESET" >&2
+    printf '%b  %b✗%b relay guard: hook file is not owned by current user\n' "" "$RED" "$RESET" >&2
     return 1
   fi
 
@@ -220,7 +220,7 @@ _relay_guard_validate_hook() {
   case "$_others_perm" in
     2|3|6|7)
       _relay_guard_log_rejection "hook is world-writable (perms: ${_file_perms})" "$hook_path" ""
-      printf '%b  %bx%b relay guard: hook file is world-writable\n' "" "$RED" "$RESET" >&2
+      printf '%b  %b✗%b relay guard: hook file is world-writable\n' "" "$RED" "$RESET" >&2
       return 1
       ;;
   esac
@@ -235,7 +235,7 @@ _relay_guard_validate_hook() {
       ;;
     *)
       _relay_guard_log_rejection "invalid or missing shebang" "$hook_path" ""
-      printf '%b  %bx%b relay guard: hook has unexpected shebang: %s\n' "" "$RED" "$RESET" "$_first_line" >&2
+      printf '%b  %b✗%b relay guard: hook has unexpected shebang: %s\n' "" "$RED" "$RESET" "$_first_line" >&2
       return 1
       ;;
   esac
@@ -389,7 +389,7 @@ _relay_guard_verify_sig() {
   if [[ -z "$sig" ]]; then
     if [[ "$require_signing" == "on" ]]; then
       _relay_guard_log_rejection "no signature, signing required" "$hook_file" ""
-      printf '%b  %bx%b relay guard: hook rejected — signing required but no signature provided\n' \
+      printf '%b  %b✗%b relay guard: hook rejected — signing required but no signature provided\n' \
         "" "$RED" "$RESET" >&2
       return 1
     fi
@@ -408,7 +408,7 @@ _relay_guard_verify_sig() {
   if [[ ! -f "$auth_file" ]]; then
     if [[ "$require_signing" == "on" ]]; then
       _relay_guard_log_rejection "no authorized keys for project" "$hook_file" ""
-      printf '%b  %bx%b relay guard: no authorized keys for project\n' \
+      printf '%b  %b✗%b relay guard: no authorized keys for project\n' \
         "" "$RED" "$RESET" >&2
       return 1
     fi
@@ -435,7 +435,7 @@ _relay_guard_verify_sig() {
   done
 
   _relay_guard_log_rejection "signature verification failed (no matching key)" "$hook_file" ""
-  printf '%b  %bx%b relay guard: hook signature could not be verified\n' \
+  printf '%b  %b✗%b relay guard: hook signature could not be verified\n' \
     "" "$RED" "$RESET" >&2
   return 1
 }

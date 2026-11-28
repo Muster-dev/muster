@@ -32,7 +32,7 @@ _setup_print_notices() {
   echo ""
   local n
   for n in "${_SETUP_NOTICES[@]}"; do
-    printf '  %bi%b %s\n' "${ACCENT}" "${RESET}" "$n"
+    printf '  %b›%b %s\n' "${ACCENT}" "${RESET}" "$n"
   done
   _SETUP_NOTICES=()
 }
@@ -358,7 +358,7 @@ _setup_verify_health() {
 _setup_read_port() {
   local prompt="$1" def="$2" ans
   while true; do
-    printf '  %b>%b %s [%s]: ' "${ACCENT}" "${RESET}" "$prompt" "$def"
+    printf '  %b›%b %s [%s]: ' "${ACCENT}" "${RESET}" "$prompt" "$def"
     IFS= read -r ans || ans=""
     ans="${ans:-$def}"
     if [[ "$ans" =~ ^[0-9]+$ ]] && (( ans >= 1 && ans <= 65535 )); then

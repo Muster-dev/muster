@@ -414,7 +414,7 @@ _preflight_report() {
     elif [[ "$to_stderr" == "true" ]]; then
       printf '  %s %s\n' "$( [[ "$sev" == "block" ]] && echo x || echo !)" "$msg" >&2
     elif [[ "$sev" == "block" ]]; then
-      printf '  %bx%b %s\n' "${RED}" "${RESET}" "$msg"
+      printf '  %b✗%b %s\n' "${RED}" "${RESET}" "$msg"
     else
       printf '  %b!%b %s\n' "${YELLOW}" "${RESET}" "$msg"
     fi
