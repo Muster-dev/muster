@@ -16,6 +16,7 @@ _setup_apply_strategies() {
   [[ -f "$cfg" ]] || cfg="${project_path}/deploy.json"
   [[ -f "$cfg" ]] || { err "No muster.json in ${project_path} — run muster setup first"; return 1; }
   has_cmd jq || { err "jq is required"; return 1; }
+  # shellcheck disable=SC2034  # global read by config_get
   CONFIG_FILE="$cfg"
 
   # Validate every spec before touching anything

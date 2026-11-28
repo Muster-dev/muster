@@ -451,7 +451,9 @@ _rollout_deploy() {
 _ro_run_hook() {
   local track="$1" dep="$2"
   [[ -z "$_RO_HOOK_FN" ]] && return 0
-  local env_lines="MUSTER_STRATEGY_TRAFFIC=$(_ro_cfg traffic)
+  local traffic env_lines
+  traffic=$(_ro_cfg traffic)
+  env_lines="MUSTER_STRATEGY_TRAFFIC=${traffic}
 MUSTER_ROLLOUT_TRACK=${track}
 MUSTER_TARGET_DEPLOYMENT=${dep}
 MUSTER_K8S_DEPLOYMENT=${dep}

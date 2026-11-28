@@ -244,8 +244,8 @@ _rollout_render() {
       (.preview_service // ""),
       ((.weight // "") | tostring)
     ] | join("\u001f")' 2>/dev/null)
-  local strat mech state stepstr elapsed gtype gnext grem preview weight
-  IFS=$'\037' read -r strat mech state stepstr elapsed gtype gnext grem preview weight <<< "$hdr"
+  local strat mech state stepstr elapsed gtype gnext grem preview _weight
+  IFS=$'\037' read -r strat mech state stepstr elapsed gtype gnext grem preview _weight <<< "$hdr"
   local right="$stepstr"
   if [[ -n "$elapsed" ]]; then
     [[ -n "$right" ]] && right="${right} · "
