@@ -14,7 +14,7 @@ _ENV_GUARD_MARK="# muster-env-guard"
 _env_cmd_guard() {
   local sub="${1:-}"
   [[ $# -gt 0 ]] && shift
-  has_cmd jq || { err "muster env guard needs jq"; return 1; }
+  _need_cmd jq "muster env guard needs it" || return 1
   local root
   root=$(_env_root)
   case "$sub" in

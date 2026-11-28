@@ -95,7 +95,7 @@ _mcp_cmd_install() {
   esac
   [[ "$client" == "claude-code" ]] && client="claude"
   [[ "$client" == "code" ]] && client="vscode"
-  has_cmd jq || { err "jq is required (brew install jq / apt install jq)"; return 1; }
+  _need_cmd jq "muster-mcp needs it" || return 1
 
   project=$(_mcp_cmd_project "$project") || return 1
   local cmd="$MUSTER_ROOT/bin/muster-mcp"
@@ -217,7 +217,7 @@ _mcp_cmd_install() {
 }
 
 _mcp_cmd_tools() {
-  has_cmd jq || { err "jq is required"; return 1; }
+  _need_cmd jq || return 1
   "$MUSTER_ROOT/bin/muster-mcp" --list-tools 2>/dev/null | jq -r '.[] |
     "\(.name)\t\(if .annotations.readOnlyHint then "read" elif .annotations.destructiveHint then "action, destructive" else "action" end)\t\(.title)"' |
     while IFS=$'\t' read -r n k t; do
@@ -247,7 +247,7 @@ _mcp_cmd_doctor() {
     if [[ "$json" == "true" ]]; then
       printf '{"ok":false,"checks":[{"name":"jq","status":"fail","detail":"jq is not installed"}]}\n'
     else
-      err "jq is not installed (brew install jq / apt install jq): muster-mcp needs it"
+      _need_cmd jq "muster-mcp needs it"
     fi
     return 1
   fi

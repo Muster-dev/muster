@@ -70,7 +70,7 @@ global_config_set() {
     local tmp="${GLOBAL_CONFIG_FILE}.tmp"
     jq "$(_jq_quote ".$key") = $value" "$GLOBAL_CONFIG_FILE" > "$tmp" && mv "$tmp" "$GLOBAL_CONFIG_FILE"
   else
-    err "jq required to modify global config"
+    _need_cmd jq "needed to change settings"
     return 1
   fi
 }
@@ -382,9 +382,10 @@ with open(sys.argv[1]) as f:
     data = json.load(f)
 keys = sys.argv[2].strip('.').split('.')
 for k in keys:
-    if k: data = data.get(k, '')
-print(data if isinstance(data, str) else json.dumps(data))
-" "$CONFIG_FILE" "$query"
+    if k:
+        data = data.get(k) if isinstance(data, dict) else None
+print('null' if data is None else (data if isinstance(data, str) else json.dumps(data)))
+" "$CONFIG_FILE" "$query" 2>/dev/null
   else
     err "jq or python3 required to read config"
     exit 1
@@ -435,7 +436,7 @@ config_set() {
     local tmp="${CONFIG_FILE}.tmp"
     jq "$path = $value" "$CONFIG_FILE" > "$tmp" && mv "$tmp" "$CONFIG_FILE"
   else
-    err "jq required to modify config"
+    _need_cmd jq "needed to change muster.json"
     return 1
   fi
 }

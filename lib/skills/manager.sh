@@ -450,7 +450,7 @@ skill_configure() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for skill configuration"
+    _need_cmd jq
     return 1
   fi
 

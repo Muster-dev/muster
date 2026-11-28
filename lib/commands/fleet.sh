@@ -1820,7 +1820,7 @@ _fleet_skill_list() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for fleet skill management"
+    _need_cmd jq
     return 1
   fi
 
@@ -1872,7 +1872,7 @@ _fleet_skill_enable() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for fleet skill management"
+    _need_cmd jq
     return 1
   fi
 
@@ -1913,7 +1913,7 @@ _fleet_skill_disable() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for fleet skill management"
+    _need_cmd jq
     return 1
   fi
 
@@ -1942,7 +1942,7 @@ _fleet_skill_configure() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for fleet skill configuration"
+    _need_cmd jq
     return 1
   fi
 

@@ -53,7 +53,7 @@ cmd_flag() {
 
 _FLAG_ROOT=""
 _flag_root() {
-  has_cmd jq || { err "muster flag needs jq"; return 1; }
+  _need_cmd jq "muster flag needs it" || return 1
   _FLAG_ROOT=$(_env_root)
   if ! _env_store_present "$_FLAG_ROOT"; then
     err "muster env is not set up in $_FLAG_ROOT (muster env init)"

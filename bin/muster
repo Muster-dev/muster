@@ -211,6 +211,18 @@ if _ci_noninteractive; then
   export GIT_TERMINAL_PROMPT="${GIT_TERMINAL_PROMPT:-0}"
 fi
 
+# ── jq: most of muster reads JSON with it ──
+# The python3 fallback covers basic config reads only; say so once, on stderr.
+if ! has_cmd jq; then
+  # Commands that check for jq themselves say it in their own error
+  case "${1:-}" in
+    ""|setup|init|deploy|status|logs|rollback|restart|dev|history|diff|doctor|cleanup|hooks|explain|why|fleet|group|settings|promote|abort)
+      printf '  %b!%b jq is not installed: env, rollouts, fleet, history and --json need it\n' "$YELLOW" "$RESET" >&2
+      printf '    %bInstall:%b %s\n' "$DIM" "$RESET" "$(_install_hint jq)" >&2
+      ;;
+  esac
+fi
+
 # ── Apply persistent minimal setting ──
 if [[ "$MUSTER_MINIMAL" != "true" ]]; then
   _min_val=$(global_config_get "minimal" 2>/dev/null || true)

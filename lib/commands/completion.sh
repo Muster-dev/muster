@@ -73,6 +73,7 @@ _completion_list() {
       ;;
     servers)
       source "$MUSTER_ROOT/lib/core/fleet.sh" 2>/dev/null || return 0
+      # shellcheck disable=SC2034  # read by fleet_load_config
       CONFIG_FILE=$(find_config 2>/dev/null) || CONFIG_FILE=""
       fleet_load_config >/dev/null 2>&1 || return 0
       { fleet_machines; fleet_groups; } 2>/dev/null | sort -u | tr '\n' ' '

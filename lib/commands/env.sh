@@ -48,7 +48,7 @@ EOF
 
 _ENV_ROOT=""
 _env_cmd_root() {
-  has_cmd jq || { err "muster env needs jq (brew install jq / apt install jq)"; return 1; }
+  _need_cmd jq "muster env needs it" || return 1
   _ENV_ROOT=$(_env_root)
 }
 
@@ -1137,7 +1137,7 @@ _env_cmd_keygen() {
       *) _unknown_flag "$1" env; return 1 ;;
     esac
   done
-  has_cmd jq || { err "muster env needs jq"; return 1; }
+  _need_cmd jq "muster env needs it" || return 1
   _env_require_crypt || return 1
   if [[ -z "$ci" ]]; then
     local existed=true

@@ -10,6 +10,41 @@ fi
 # Terminal size (updated on SIGWINCH)
 TERM_COLS=80
 
+# One install line for a tool muster uses (echo). Args: tool
+_install_hint() {
+  local os
+  os=$(uname -s 2>/dev/null)
+  case "$1" in
+    jq|qrencode|sshpass|just|shellcheck|git|curl)
+      if [[ "$os" == "Darwin" ]]; then printf 'brew install %s' "$1"
+      elif command -v apt-get >/dev/null 2>&1; then printf 'sudo apt-get install -y %s' "$1"
+      elif command -v dnf >/dev/null 2>&1; then printf 'sudo dnf install -y %s' "$1"
+      elif command -v apk >/dev/null 2>&1; then printf 'sudo apk add %s' "$1"
+      else printf 'install %s with your package manager' "$1"
+      fi
+      ;;
+    kubectl)
+      if [[ "$os" == "Darwin" ]]; then printf 'brew install kubectl'
+      else printf 'https://kubernetes.io/docs/tasks/tools/'
+      fi
+      ;;
+    docker) printf 'https://docs.docker.com/get-docker/' ;;
+    muster-tunnel) printf 'curl -fsSL https://getmuster.dev/fleet-cloud/install.sh | bash -s -- --tunnel' ;;
+    muster-agent) printf 'muster cloud connect   (installs it)' ;;
+    muster-crypt) printf 'muster addon add fleet-cloud   (or set MUSTER_CRYPT_BIN)' ;;
+    *) printf 'install %s and make sure it is on PATH' "$1" ;;
+  esac
+}
+
+# Require a tool: prints "✗ <tool> is not installed (<why>)" + "Try: <install>".
+# Args: tool [why]   Returns 1 when missing.
+_need_cmd() {
+  command -v "$1" >/dev/null 2>&1 && return 0
+  err "$1 is not installed${2:+ (${2})}"
+  printf '    %bInstall:%b %s\n' "$DIM" "$RESET" "$(_install_hint "$1")"
+  return 1
+}
+
 # Is a word one of the lines of a list? No pipe, so it's safe under
 # pipefail (`producer | grep -q` can SIGPIPE the producer and "fail").
 # Args: word newline-separated-list

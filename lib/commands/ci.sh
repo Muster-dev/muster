@@ -168,7 +168,7 @@ _ci_require_project() {
     return 1
   fi
   export CONFIG_FILE
-  has_cmd jq || { err "jq is required"; return 1; }
+  _need_cmd jq || return 1
 }
 
 # ══════════════════════════════════════════════════════════════
@@ -664,7 +664,7 @@ _ci_cmd_run() {
     deploy|rollback|restart|status) _ci_require_project || return 1 ;;
   esac
 
-  has_cmd jq || { err "jq is required"; return 1; }
+  _need_cmd jq || return 1
   _CIR_TMP=$(mktemp -d "${TMPDIR:-/tmp}/muster-ci.XXXXXX") || return 1
   trap '_ci_run_cleanup; exit 130' INT TERM
 
