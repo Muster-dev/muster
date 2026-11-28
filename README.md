@@ -55,52 +55,103 @@ muster setup --help                                     # see all flags
 
 ## Commands
 
+`muster --help` lists everything by group; `muster help <command>` (or `muster <command> --help`) shows flags and examples. A typo gets a suggestion (`muster stauts` → *Did you mean: status?*), for commands, subcommands, flags, services and fleet servers.
+
+**Deploy**
+
 | Command | Description |
 |---------|-------------|
-| `muster` | Dashboard — live health/status view (auto-refreshes every 20s) with action menu + installed skills |
-| `muster setup` / `muster init` | Guided setup wizard (`init` is an alias for `setup`), or use flags for non-interactive (`--help`) |
-| `muster setup --update` | Re-run on an existing project: add new services, keep your changes and edited hooks |
-| `muster setup --force` | Start over (edited hooks are backed up first) |
-| `muster deploy` | Deploy all services (respects deploy order) |
-| `muster deploy api` | Deploy a specific service |
-| `muster deploy svc1 svc2` | Deploy multiple specific services in order |
-| `muster deploy --yes` | Approve unreviewed/changed hooks non-interactively (CI) |
-| `muster deploy --dry-run` | Preview deploy plan without executing |
-| `muster deploy --stop-on-failure` | Stop at the first failed service (resume with `--from <svc>`) |
-| `muster deploy --no-preflight` | Skip the pre-deploy checks (tools, cluster, disk, ports, env, git, SSH) |
-| `muster explain [svc]` | Explain the last failure in plain words: likely cause, what to try, one-key fix (`--log FILE`, `--json`, `--fix`) |
-| `muster status` | Check health of all services |
-| `muster logs` | Stream logs (interactive service picker) |
-| `muster logs api --tail 200` | Print the last N lines and exit (`--follow`, `--json`) |
-| `muster rollback` | Rollback a service |
-| `muster hooks approve [svc] [--yes]` | Review and approve hooks on this machine (`~/.muster/trust/`) |
-| `muster restart api` | Restart a service without redeploying |
-| `muster hooks status` | Show which hooks are approved on this machine |
-| `muster doctor` | Run project diagnostics (6 categories) |
-| `muster doctor --fix` | Auto-fix what it can (permissions, stale PIDs, old logs, .dockerignore) |
-| `muster cleanup` | Clean up stuck processes and old logs |
-| `muster settings` | Project settings + global muster preferences |
-| `muster settings --global` | View/edit global settings (color, log retention, lock timeout, etc.) |
-| `muster uninstall` | Remove muster from project |
-| `muster verify` | Verify file integrity of muster installation |
-| `muster cloud login` | Sign in to Fleet Cloud via device flow (`--qr` for a QR code; `logout`, `status` also available) |
-| `muster cloud connect` | Pair this server with Fleet Cloud: installs muster-agent, shows a code + QR to approve, offers a service |
-| `muster ask [question]` | Ask the Muster Assistant why a deploy failed and what to do (Fleet Cloud; actions need your approval) |
-| `muster fleet` | Fleet manager — deploy to multiple machines |
-| `muster fleet deploy` | Deploy project to fleet machines |
-| `muster fleet status` | Check health across fleet |
-| `muster fleet rollback` | Rollback across fleet (`--service`, `--parallel`) |
-| `muster fleet skill list <fleet>` | Show skills enabled for a fleet |
-| `muster fleet skill enable <fleet> <skill>` | Enable a skill for fleet events |
-| `muster fleet skill disable <fleet> <skill>` | Disable a fleet skill |
-| `muster fleet skill configure <fleet> <skill>` | Set fleet-specific skill config |
-| `muster group` | Group orchestration — coordinate multi-project deploys |
-| `muster skill add <url>` | Install a skill addon |
-| `muster skill list` | List installed skills |
-| `muster skill create <name>` | Scaffold a new skill |
-| `muster skill configure <name>` | Set API keys, webhooks, etc. |
-| `muster skill enable <name>` | Enable auto-run on hooks |
-| `muster skill remove <name>` | Remove a skill |
+| `muster` | Dashboard: live health, rollout state, a suggested next step (Enter runs it), actions |
+| `muster deploy [svc...]` | Deploy all services in deploy order, or the ones you name (`--dry-run`, `--yes`, `--stop-on-failure`, `--from <svc>`, `--no-preflight`) |
+| `muster status` | Health of every service (`--json`) |
+| `muster logs <svc>` | Stream logs; `--tail 200` prints and exits (`--follow`, `--json`) |
+| `muster rollback [svc]` | Roll a service back (picker without a name) |
+| `muster restart <svc>` | Restart without redeploying |
+| `muster dev` | Deploy, then watch health every 5s (Ctrl+C cleans up) |
+| `muster history [svc]` | Deploy/rollback history (`--all`, `--json`) |
+| `muster diff [svc]` | Commits and files changed since the last deploy |
+
+**Rollouts** (Kubernetes, [docs/rollouts.md](docs/rollouts.md))
+
+| Command | Description |
+|---------|-------------|
+| `muster deploy api --strategy canary` | Blue-green or canary for this run (`--version`, `--no-wait`) |
+| `muster rollout status [svc]` | Versions, replicas, traffic share, next gate (`--watch`, `--json`) |
+| `muster promote <svc>` | Continue a paused rollout (`--to N`, `--full`) |
+| `muster abort <svc>` | 100% of traffic back to the stable version |
+
+**Fleet & Cloud**
+
+| Command | Description |
+|---------|-------------|
+| `muster fleet` | Fleet manager: one project → many servers (SSH or Fleet Cloud) |
+| `muster fleet add <name> user@host` | Add a server (`--mode`, `--transport`, `--port`, `--path`, `--key`) |
+| `muster fleet deploy\|status\|rollback [target]` | Act on every server, a group or one server (`--parallel`) |
+| `muster fleet logs\|restart\|history <server>` | Logs, restarts and history of one server |
+| `muster fleet test [target]` | Connectivity (`--json`) |
+| `muster group` | Many projects → one coordinated deploy |
+| `muster cloud login\|status\|logout` | Fleet Cloud account (`--qr` for a QR code) |
+| `muster cloud connect` | Pair this server: installs muster-agent, shows a code + QR |
+| `muster trust` | Accept, reject or revoke deployers for this server |
+
+**Env & Flags** ([docs/env.md](docs/env.md))
+
+| Command | Description |
+|---------|-------------|
+| `muster env init` | Config + encrypted secrets in the repo (`--from .env`) |
+| `muster env set KEY[=VALUE]` | Set a value (no `=VALUE`: hidden prompt) |
+| `muster env check` | CI gate: required keys, types, MAC (`--strict`, `--json`) |
+| `muster run -- <cmd>` | Run with the env injected, nothing written to disk |
+| `muster flag set NAME on` | Feature flags per env (`list`, `toggle`, `--local`) |
+
+**Assistant & AI**
+
+| Command | Description |
+|---------|-------------|
+| `muster explain [svc]` | Why it failed, in plain words, with a one-key fix (`--fix`, `--log FILE`, `--json`) |
+| `muster ask [question]` | Muster Assistant (Fleet Cloud); `--server <name>` asks about a fleet server |
+
+**CI & MCP**
+
+| Command | Description |
+|---------|-------------|
+| `muster ci init github\|gitlab` | Write a deploy workflow ([docs/ci.md](docs/ci.md)) |
+| `muster ci env` | Secrets and env vars a CI deploy needs |
+| `muster mcp install <client>` | MCP config for claude, claude-desktop, cursor, vscode (`--write`, `--allow-actions`) |
+| `muster mcp doctor` | Start the server and check the handshake |
+
+**Project**
+
+| Command | Description |
+|---------|-------------|
+| `muster setup` / `muster init` | Guided setup, or flags (`--scan`, `--update`, `--force`, `--help`) |
+| `muster hooks [svc] [hook]` | List and inspect hooks; `hooks approve [svc]`, `hooks status` |
+| `muster doctor` | Diagnostics (`--fix` repairs what it can) |
+| `muster cleanup` | Stuck processes, stale locks, old logs |
+| `muster skill add\|list\|create\|configure\|enable\|remove` | Skill addons |
+| `muster projects` | Projects registered on this machine |
+| `muster completion bash\|zsh\|fish` | Shell completion (see below) |
+| `muster uninstall` | Remove muster from the project (`--system`: muster itself) |
+
+**Settings**
+
+| Command | Description |
+|---------|-------------|
+| `muster settings` | Project settings + global preferences (`--global [key] [value]`) |
+| `muster auth create\|list\|revoke` | API tokens for `--json` access |
+| `muster addon add\|remove\|list` | Optional components (fleet-cloud, tui) |
+| `muster verify` | Check muster's own files for tampering (`--quick`, `--json`) |
+| `muster update` | Update muster |
+
+### Shell completion
+
+Completes commands, subcommands, flags, services from `muster.json`, fleet servers and env names. Services, servers and flags are looked up when you press TAB, so the script never needs regenerating.
+
+```bash
+echo 'eval "$(muster completion bash)"' >> ~/.bashrc          # bash 3.2+
+echo 'eval "$(muster completion zsh)"' >> ~/.zshrc            # zsh, after compinit
+muster completion fish > ~/.config/fish/completions/muster.fish
+```
 
 ## How It Works
 

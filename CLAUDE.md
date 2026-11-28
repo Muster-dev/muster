@@ -107,6 +107,9 @@ muster flag list|get|toggle|unset|reset --local
 muster skill add <url>  # install a skill addon
 muster skill list       # list installed skills
 muster skill remove <n> # remove a skill
+muster help <command>         # = muster <command> --help
+muster completion bash|zsh|fish  # shell completion (commands, flags, services, fleet servers, envs)
+muster completion --list services|servers|flags <cmd>|subcommands <cmd>|envs  # what the scripts query at TAB time
 muster --minimal              # plain text dashboard (no TUI, for scripts/CI)
 muster --minimal doctor       # PASS/WARN/FAIL plain text output
 muster --minimal deploy api   # build context warnings as stderr comments
@@ -119,9 +122,9 @@ muster/
 ├── bin/muster                     ← entry point (routes commands, startup integrity check)
 ├── bin/muster-mcp                 ← MCP server (stdio; 2026-07-28 + initialize-era; tools call `muster … --json`)
 ├── action.yml + action/           ← GitHub Action (uses: Muster-dev/muster@v0): install.sh, install-tunnel.sh, setup-ssh.sh, run.sh (→ muster ci run), cleanup.sh
-├── lib/core/                      ← config, colors, logger, platform, utils, engine (JSON helpers), scanner, credentials, remote, k8s_diag, updater, build_context, fleet, cloud, groups, app_verify, payload_sign, trust, hook_security, relay_guard, redact, assistant, hints, preflight, suggest, nextstep, setup_txn, ci, env_store, rollout (+rollout_k8s)
+├── lib/core/                      ← config, colors, logger (symbols, try_hint, next_hints), platform, utils, engine (JSON helpers), scanner, credentials, remote, k8s_diag, updater, build_context, fleet, cloud, groups, app_verify, payload_sign, trust, hook_security, relay_guard, redact, assistant, hints, preflight, suggest, nextstep, setup_txn, ci, env_store, rollout (+rollout_k8s)
 ├── lib/tui/                       ← menu, checklist, spinner, progress, streambox, dashboard, order
-├── lib/commands/                  ← mcp (install/doctor/serve), setup (+setup_scan, setup_strategy), deploy, rollout (status/promote/abort), dev, status, logs (+logs_api), rollback (+rollback_json), restart, history, doctor, cleanup, settings, uninstall, fleet, fleet_deploy, fleet_sync, fleet_agent, fleet_remote (test --json/logs/restart/history), group, verify, auth, trust, hooks (+hooks_api), diff, addon, projects, ask, cloud, explain, ci, env (+env_guard, env_codegen; also `muster run`), flag
+├── lib/commands/                  ← completion (bash/zsh/fish + --list), mcp (install/doctor/serve), setup (+setup_scan, setup_strategy), deploy, rollout (status/promote/abort), dev, status, logs (+logs_api), rollback (+rollback_json), restart, history, doctor, cleanup, settings, uninstall, fleet, fleet_deploy, fleet_sync, fleet_agent, fleet_remote (test --json/logs/restart/history), group, verify, auth, trust, hooks (+hooks_api), diff, addon, projects, ask, cloud, explain, ci, env (+env_guard, env_codegen; also `muster run`), flag
 ├── lib/agent/muster-agent.sh     ← standalone fleet monitoring daemon (no lib dependencies)
 ├── lib/skills/manager.sh          ← skill lifecycle (reads name from skill.json)
 ├── templates/deploy.example.json  ← example config
@@ -237,7 +240,7 @@ Deploy and rollback failures show interactive recovery menus instead of aborting
 
 **K8s smart rollout wait** (`_k8s_smart_wait()` in k8s deploy templates): Replaces bare `kubectl rollout status --timeout`. Starts rollout in background, polls pod status every 5s, prints progress (`"2/3 pods ready (15s)"`), and detects terminal errors immediately (ErrImageNeverPull, ImagePullBackOff, CrashLoopBackOff, OOMKilled, CreateContainerConfigError, RunContainerError, InvalidImageName). On terminal error: prints error, shows pod events/logs, kills rollout wait, exits non-zero. Uses deployment's label selector for pod matching.
 
-**Dashboard** (`lib/tui/dashboard.sh`): Services panel auto-refreshes every 20s via `MENU_TIMEOUT=20` in menu.sh. Health check results are cached persistently in `~/.muster/.health_cache/` (not temp dir) so status survives across renders. Build context overlap detection runs on each refresh (cache-based — only re-scans when muster.json or .dockerignore changes). Shows warning banner and badges the Doctor menu item with `!` when issues found. `--minimal` mode outputs plain text service status and exits.
+**Dashboard** (`lib/tui/dashboard.sh`): Services panel auto-refreshes every 20s via `MENU_TIMEOUT=20` in menu.sh. Health check results are cached persistently in `~/.muster/.health_cache/` (not temp dir) so status survives across renders. Build context overlap detection runs on each refresh (cache-based — only re-scans when muster.json or .dockerignore changes). Shows warning banner and badges the Doctor menu item with `!` when issues found. Service lines show a live blue-green/canary rollout from `.muster/logs/.rollouts/<svc>.json`. Conditional actions: Rollouts (progressive strategy configured or a rollout live), Env & flags (`.muster/env` exists), Ask the assistant (`_assistant_available`; this project or a fleet server). `More…` holds History, Cleanup, Integrations (ci init, mcp install, env init, cloud connect, completion), Skill Marketplace and Home so the menu fits 24 rows. The skills registry refresh runs in the background (5s timeout). `--minimal` mode outputs plain text service status and exits.
 
 **Interactive service selection:** `muster deploy` with >1 service in a TTY shows "All services" / "Select services" menu. "Select services" opens a checklist (`lib/tui/checklist.sh`). Non-interactive (scripts, CI) deploys all as before.
 
@@ -258,7 +261,10 @@ Per-service `"strategy"` in muster.json (`rolling` default, `blue-green`, `canar
 
 ## CLI Ergonomics
 
-- Did-you-mean (`lib/core/suggest.sh`) uses edit distance or a unique prefix. It covers commands (read from bin/muster's router, so new commands are picked up automatically), deploy/setup/explain flags, and service names.
+- Output style (`lib/core/logger.sh`): `ok` ✓, `err` ✗, `warn` !, `info`/`log` ›, bullets •; `SYM_*` hold them (ASCII fallback for non-UTF-8 locales or `MUSTER_ASCII=1`). Under an error, `try_hint "muster …"` prints `    Try: …`. After a success, `next_hints cmd desc [cmd desc …]` prints an aligned `Next:` block (`"@Title" ""` starts another section). Missing tools: `_need_cmd tool [why]` (utils.sh) prints one `Install:` line from `_install_hint`. List membership: `_in_list word "$list"` (no `| grep -q`, which can SIGPIPE under pipefail).
+- Errors (`lib/core/suggest.sh`): `_unknown_flag "$1" <command words>` (candidates read from that command's `--help`, so document new flags there), `_unknown_command <scope> "$word" sub1 sub2 …`, `_unknown_service name`, `_unknown_server name ["server or group"]`. Every one prints did-you-mean + a `Try:` line and returns 1.
+- Help: every routed command must answer `--help` with a `Usage:` line, exit 0, without a project, within 80 columns; `muster --help` must list it under a section. `tests/test_cli_help.sh` enforces all of this, plus completion.
+- Did-you-mean (`lib/core/suggest.sh`) uses edit distance or a unique prefix. It covers commands (read from bin/muster's router, so new commands are picked up automatically), subcommands, flags, service names and fleet servers.
 - Dashboard **Next step** (`lib/core/nextstep.sh`, `_next_step dir`) picks one suggestion: a recent unfixed failure (Explain), a paused/awaiting/degraded rollout (promote or abort; read from the local mirror `.muster/logs/.rollouts/<svc>.json` that `_ro_mirror` in rollout_k8s.sh keeps), hooks needing approval, a stale lock (Doctor --fix), a failing `env check` (Fix env; `lib/core/env_check.sh`, `--no-decrypt`, cached in `.muster/logs/.env_check.<env>.json` until a store file changes), no deploys yet (Deploy), or an available update. It also sets `NEXT_STEP_SERVICE`/`NEXT_STEP_CMD`. Its action goes first in the menu, so Enter runs it. Doctor adds an Environment category (full `env check`) when a store exists.
 - `menu_select` reads optional `MENU_REMEMBER=<key>` (per-project `.muster/.menu_state`) and `MENU_NONTTY_HINT`. It shows an empty state for zero options and truncates labels to the terminal width.
 - Rollback from the picker and `muster cleanup` (`--yes` skips it) confirm first and say what will run.
