@@ -252,6 +252,28 @@ _env_secret_names() {
 # ── Writing config / flags ──
 
 # Write stdin to file atomically (same dir temp + mv).
+# Serialise read-modify-write of the store (parallel MCP calls, scripts).
+# mkdir is atomic; a lock older than a minute is treated as stale.
+_env_lock() {
+  local dir d i=0
+  dir=$(_env_dir "$1")
+  d="$dir/.lock"
+  mkdir -p "$dir" 2>/dev/null
+  while ! mkdir "$d" 2>/dev/null; do
+    if [[ -d "$d" ]] && [[ -n "$(find "$d" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; then
+      rmdir "$d" 2>/dev/null
+      continue
+    fi
+    i=$((i + 1))
+    (( i > 300 )) && { err "The env store is busy (lock: $d)"; return 1; }
+    sleep 0.1
+  done
+}
+
+_env_unlock() {
+  rmdir "$(_env_dir "$1")/.lock" 2>/dev/null || true
+}
+
 _env_write_atomic() {
   local file="$1" tmp
   mkdir -p "$(dirname "$file")"

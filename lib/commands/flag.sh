@@ -227,23 +227,24 @@ _flag_set_impl() {
   _env_valid_envname "$env" || { err "Invalid environment name: $env"; return 1; }
   [[ -z "$type" ]] && type=$(jq -r --arg n "$name" '.flags[$n].value_type // empty' "$(_env_schema_file "$root")" 2>/dev/null)
 
+  _env_lock "$root" || return 1
   local file cur res before
   file=$(_env_file "$root" flags "$env")
   cur=$(_env_flags_merged "$root" "$env" | jq -c --arg n "$name" '.flags[$n] // {}')
-  res=$(_flag_resolve_value "$cur" "$value" "$type") || { err "$name: $(printf '%s' "$res" | sed 's/^jq: error[^:]*: //')"; return 1; }
+  res=$(_flag_resolve_value "$cur" "$value" "$type") || { _env_unlock "$root"; err "$name: $(printf '%s' "$res" | sed 's/^jq: error[^:]*: //')"; return 1; }
   before=$(printf '%s' "$cur" | jq -c 'if .defaultVariant then .variants[.defaultVariant] else null end')
   _FLAG_SET_ENV="$env" _FLAG_SET_NAME="$name" _FLAG_SET_RES="$res" _FLAG_SET_BEFORE="${before:-null}" _FLAG_SET_LOCAL="$local_only"
 
   if [[ "$local_only" == "true" ]]; then
     _env_jq_update "$(_env_override_file "$root")" '{"flags":{},"values":{}}' \
-      '.flags[$n] = {variant: $r.variant, value: $r.value}' --arg n "$name" --argjson r "$res" || return 1
+      '.flags[$n] = {variant: $r.variant, value: $r.value}' --arg n "$name" --argjson r "$res" || { _env_unlock "$root"; return 1; }
     ok "$name = $(printf '%s' "$res" | jq -c .value) (local override, not committed)"
   else
     _env_jq_update "$file" "$(_env_flags_default "$env")" '
       .flags[$n] = ((.flags[$n] // {state: "ENABLED"}) + {state: "ENABLED", variants: $r.variants, defaultVariant: $r.variant})
       | .flags |= (to_entries | sort_by(.key) | from_entries)
       | .metadata = ((.metadata // {}) + {muster_env: $e, revision: ((.metadata.revision // 0) + 1), updated_at: $t, updated_by: $a})' \
-      --arg n "$name" --argjson r "$res" --arg e "$env" --arg t "$(_env_now)" --arg a "$(_env_actor)" || return 1
+      --arg n "$name" --argjson r "$res" --arg e "$env" --arg t "$(_env_now)" --arg a "$(_env_actor)" || { _env_unlock "$root"; return 1; }
     # Declare it in the schema
     if [[ -f "$(_env_schema_file "$root")" ]] && ! jq -e --arg n "$name" '.flags[$n]' "$(_env_schema_file "$root")" >/dev/null 2>&1; then
       local vt
@@ -256,6 +257,7 @@ _flag_set_impl() {
       _env_history_append "$root"
     ok "$name = $(printf '%s' "$res" | jq -c .value) in $env"
   fi
+  _env_unlock "$root"
   # Keep a running `muster run` in sync (it watches MUSTER_FLAGS_FILE)
   [[ -f "$root/.muster/runtime/flags.${env}.json" ]] && _env_write_runtime_flags "$root" "$env" >/dev/null
   return 0
