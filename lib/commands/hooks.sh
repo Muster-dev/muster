@@ -261,7 +261,7 @@ _hooks_service_detail() {
       if _hook_trust_exists "$_proj_dir"; then
         _hook_manifest_verify "$_hp" "$_proj_dir"
         case $? in
-          0) _integrity_icon=" ${GREEN}✓${RESET}" ;;
+          0) _integrity_icon=" ${DIM}approved${RESET}" ;;
           1) _integrity_icon=" ${RED}tampered${RESET}" ;;
           2) _integrity_icon=" ${YELLOW}unsigned${RESET}" ;;
         esac

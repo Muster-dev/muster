@@ -155,6 +155,7 @@ cmd_doctor() {
       _i=$(( _i + 1 ))
     done
     if [[ "$_any" == "true" ]]; then
+      echo ""
       printf '  %b%bNeeds attention%b\n' "${BOLD}" "${YELLOW}" "${RESET}"
       _i=0
       while (( _i < ${#_DOC_G_NAMES[@]} )); do
@@ -176,7 +177,21 @@ cmd_doctor() {
     done
     if (( _total_fine > 0 )); then
       printf '  %b%bFine%b %b— %d checks passed%b\n' "${BOLD}" "${GREEN}" "${RESET}" "${DIM}" "$_total_fine" "${RESET}"
-      printf '  %b%s%b\n' "${DIM}" "$_fine_list" "${RESET}"
+      # Wrap the category list to the terminal (max 76 columns)
+      local _fw=$(( TERM_COLS - 4 )) _fl="" _part
+      (( _fw > 76 )) && _fw=76
+      (( _fw < 30 )) && _fw=30
+      while [[ -n "$_fine_list" ]]; do
+        _part="${_fine_list%% · *}"
+        if [[ "$_part" == "$_fine_list" ]]; then _fine_list=""; else _fine_list="${_fine_list#* · }"; fi
+        if [[ -n "$_fl" ]] && (( ${#_fl} + 3 + ${#_part} > _fw )); then
+          printf '  %b%s%b\n' "${DIM}" "$_fl" "${RESET}"
+          _fl="$_part"
+        else
+          _fl="${_fl}${_fl:+ · }${_part}"
+        fi
+      done
+      [[ -n "$_fl" ]] && printf '  %b%s%b\n' "${DIM}" "$_fl" "${RESET}"
       [[ "$MUSTER_VERBOSE" != "true" ]] && printf '  %b(--verbose lists every check)%b\n' "${DIM}" "${RESET}"
       echo ""
     fi
@@ -1320,7 +1335,7 @@ $(cat "$_hf" 2>/dev/null)"
 
     if (( _f > 0 || _w > 0 )); then
       if [[ "$fix" == "false" ]]; then
-        printf '%b\n' "  ${DIM}Run 'muster doctor --fix' to auto-repair${RESET}"
+        try_hint "muster doctor --fix   (safe fixes run, the rest ask first)"
       fi
     fi
     echo ""

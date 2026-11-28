@@ -352,7 +352,8 @@ _config_validate_strategies() {
 # Load config from muster.json (or deploy.json fallback)
 load_config() {
   CONFIG_FILE=$(find_config) || {
-    err "No muster.json found. Run 'muster setup' first."
+    err "No muster project here (no muster.json in this or any parent directory)"
+    try_hint "muster setup   (or cd into a project — muster projects lists them)"
     exit 1
   }
   # Validate config structure on first load
