@@ -48,7 +48,27 @@ _mcp() {
   local flags=()
   while [[ $# -gt 0 && "$1" != "--" ]]; do flags[${#flags[@]}]="$1"; shift; done
   shift
-  printf '%s\n' "$@" | "$MCP" ${flags[@]+"${flags[@]}"} 2>>"$TMP/stderr.log"
+  # Watchdog: a tool that never answers fails the test with a process list
+  # instead of hanging CI (MUSTER_MCP_TEST_TIMEOUT, default 120s).
+  local out="$TMP/mcp.out.$$" pid wd
+  printf '%s\n' "$@" | "$MCP" ${flags[@]+"${flags[@]}"} >"$out" 2>>"$TMP/stderr.log" &
+  pid=$!
+  (
+    sleep "${MUSTER_MCP_TEST_TIMEOUT:-120}"
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "  ! muster-mcp still running after ${MUSTER_MCP_TEST_TIMEOUT:-120}s; processes:" >&2
+      ps -ax -o pid,ppid,etime,command 2>/dev/null | grep -E 'muster|kubectl|ssh|curl|security|sleep|jq' | grep -v grep | head -40 >&2
+      tail -20 "$TMP/stderr.log" >&2
+      pkill -TERM -P "$pid" 2>/dev/null
+      kill -TERM "$pid" 2>/dev/null
+    fi
+  ) >/dev/null &
+  wd=$!
+  wait "$pid" 2>/dev/null
+  kill "$wd" 2>/dev/null
+  wait "$wd" 2>/dev/null
+  cat "$out"
+  rm -f "$out"
 }
 # Response for an id
 _resp() { printf '%s\n' "$1" | jq -c --argjson id "$2" 'select(.id == $id)'; }
