@@ -14,7 +14,7 @@ cmd_logs() {
         echo "Stream logs for a service."
         echo ""
         echo "Flags:"
-        echo "  --tail N, -n N  Print the last N lines and exit (add --follow to keep streaming)"
+        echo "  --tail N, -n N  Print the last N lines and exit (--follow keeps streaming)"
         echo "  --follow, -f    With --tail: keep streaming after the last N lines"
         echo "  --json          One NDJSON event per line: {\"event\":\"log\",…}"
         echo "  -h, --help      Show this help"
@@ -27,8 +27,7 @@ cmd_logs() {
       --no-follow) _lg_follow=false; shift ;;
       --json) _lg_json=true; shift ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster logs --help' for usage."
+        _unknown_flag "$1" logs
         return 1
         ;;
       *) _lg_target="$1"; shift ;;
@@ -51,6 +50,16 @@ cmd_logs() {
   local target="${1:-}"
   local project_dir
   project_dir="$(dirname "$CONFIG_FILE")"
+
+  if [[ -n "$target" ]] && ! _in_list "$target" "$(config_services)"; then
+    _unknown_service "$target"
+    return 1
+  fi
+  if [[ -z "$target" && ! -t 0 ]]; then
+    err "Which service? muster logs needs a service name without a terminal"
+    try_hint "muster logs <service>   (services: $(config_services | tr '\n' ' ' | sed 's/ $//'))"
+    return 1
+  fi
 
   # If no target, let user pick
   if [[ -z "$target" ]]; then

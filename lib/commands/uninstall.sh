@@ -21,8 +21,7 @@ cmd_uninstall() {
       return $?
       ;;
     --*)
-      err "Unknown flag: $1"
-      echo "Run 'muster uninstall --help' for usage."
+      _unknown_flag "$1" uninstall
       return 1
       ;;
   esac

@@ -79,8 +79,58 @@ _suggest_print() {
   local s
   s=$(_suggest_closest "$@")
   [[ -z "$s" ]] && return 1
-  printf '  %bDid you mean:%b %b%s%b?\n' "${DIM}" "${RESET}" "${BOLD}" "$s" "${RESET}"
+  printf '    %bDid you mean:%b %b%s%b?\n' "${DIM}" "${RESET}" "${BOLD}" "$s" "${RESET}"
   return 0
+}
+
+# Flags a command documents in its --help (echo, one per line). Runs
+# `muster <words> --help` in a subprocess, so it's only for error paths.
+# Args: command words (e.g. "fleet" or "deploy")
+_suggest_flags_for() {
+  local bin="${MUSTER_ROOT}/bin/muster"
+  [[ -x "$bin" ]] || return 0
+  MUSTER_NO_VERIFY=true NO_COLOR=1 "$bin" "$@" --help </dev/null 2>&1 \
+    | grep -oE -- '--[a-z][a-z0-9-]*' | sort -u
+}
+
+# Unknown flag: error, did-you-mean (from the command's --help), Try line.
+# Args: flag command-words...   Always returns 1.
+_unknown_flag() {
+  local flag="$1"; shift
+  if [[ "$flag" == -* ]]; then
+    err "Unknown flag: ${flag}"
+  else
+    err "Unexpected argument: ${flag}"
+  fi
+  local cands
+  cands=$(_suggest_flags_for "$@")
+  # shellcheck disable=SC2086
+  [[ -n "$cands" ]] && { _suggest_print "$flag" $cands || true; }
+  try_hint "muster $* --help"
+  return 1
+}
+
+# Unknown subcommand. Args: scope word candidate...   Always returns 1.
+#   _unknown_command fleet tset init add remove list test …
+_unknown_command() {
+  local scope="$1" word="$2"; shift 2
+  err "'${word}' is not a muster ${scope} command"
+  _suggest_print "$word" "$@" || true
+  try_hint "muster ${scope} --help"
+  return 1
+}
+
+# Unknown service in this project. Args: name   Always returns 1.
+_unknown_service() {
+  local name="$1" svcs=""
+  declare -F config_services >/dev/null 2>&1 && svcs=$(config_services 2>/dev/null | tr '\n' ' ')
+  err "Unknown service: ${name}"
+  # shellcheck disable=SC2086
+  [[ -n "$svcs" ]] && { _suggest_print "$name" $svcs || true; }
+  if [[ -n "${svcs// /}" ]]; then
+    printf '    %bServices:%b %s\n' "$DIM" "$RESET" "${svcs% }"
+  fi
+  return 1
 }
 
 # Top-level muster commands, read from bin/muster's router so commands added
@@ -92,4 +142,21 @@ _suggest_commands() {
     | grep -E '^  [a-z][a-z|-]*\)' \
     | sed -E 's/^  //; s/\)$//' | tr '|' '\n' \
     | grep -Ev '^-' | sort -u
+}
+
+# Unknown fleet server. Args: name [what]   ("server" or "server or group")
+# Needs fleet.sh loaded for suggestions. Always returns 1.
+_unknown_server() {
+  local name="$1" what="${2:-server}" names=""
+  if declare -F fleet_machines >/dev/null 2>&1; then
+    names=$(fleet_machines 2>/dev/null | tr '\n' ' ')
+    if [[ "$what" == *group* ]] && declare -F fleet_groups >/dev/null 2>&1; then
+      names="${names} $(fleet_groups 2>/dev/null | tr '\n' ' ')"
+    fi
+  fi
+  err "No ${what} named '${name}' in the fleet"
+  # shellcheck disable=SC2086
+  [[ -n "${names// /}" ]] && { _suggest_print "$name" $names || true; }
+  try_hint "muster fleet list"
+  return 1
 }

@@ -70,7 +70,7 @@ global_config_set() {
     local tmp="${GLOBAL_CONFIG_FILE}.tmp"
     jq "$(_jq_quote ".$key") = $value" "$GLOBAL_CONFIG_FILE" > "$tmp" && mv "$tmp" "$GLOBAL_CONFIG_FILE"
   else
-    err "jq required to modify global config"
+    _need_cmd jq "needed to change settings"
     return 1
   fi
 }
@@ -112,7 +112,7 @@ _config_validate() {
   local _v_parse
   if ! _v_parse=$(jq empty "$CONFIG_FILE" 2>&1); then
     _v_parse="${_v_parse#jq: }"
-    printf '%b\n' "  ${RED}x${RESET} $(basename "$CONFIG_FILE") isn't valid JSON: ${_v_parse}" >&2
+    printf '%b\n' "  ${RED}✗${RESET} $(basename "$CONFIG_FILE") isn't valid JSON: ${_v_parse}" >&2
     printf '%b\n' "  ${DIM}Fix it in an editor, or recreate it with: muster setup --force${RESET}" >&2
     return 1
   fi
@@ -121,19 +121,19 @@ _config_validate() {
 
   _v_val=$(jq -r '.project // empty' "$CONFIG_FILE" 2>/dev/null)
   if [[ -z "$_v_val" ]]; then
-    printf '%b\n' "  ${RED}x${RESET} Config error: missing \"project\" field in $(basename "$CONFIG_FILE")" >&2
+    printf '%b\n' "  ${RED}✗${RESET} Config error: missing \"project\" field in $(basename "$CONFIG_FILE")" >&2
     _v_errors=$(( _v_errors + 1 ))
   fi
 
   _v_val=$(jq -r '.services | type' "$CONFIG_FILE" 2>/dev/null)
   if [[ "$_v_val" != "object" ]]; then
-    printf '%b\n' "  ${RED}x${RESET} Config error: \"services\" must be an object in $(basename "$CONFIG_FILE")" >&2
+    printf '%b\n' "  ${RED}✗${RESET} Config error: \"services\" must be an object in $(basename "$CONFIG_FILE")" >&2
     _v_errors=$(( _v_errors + 1 ))
   fi
 
   _v_val=$(jq -r '.deploy_order | type' "$CONFIG_FILE" 2>/dev/null)
   if [[ "$_v_val" != "array" ]]; then
-    printf '%b\n' "  ${RED}x${RESET} Config error: \"deploy_order\" must be an array in $(basename "$CONFIG_FILE")" >&2
+    printf '%b\n' "  ${RED}✗${RESET} Config error: \"deploy_order\" must be an array in $(basename "$CONFIG_FILE")" >&2
     _v_errors=$(( _v_errors + 1 ))
   fi
 
@@ -149,7 +149,7 @@ _config_validate() {
     [[ -z "$_v_order_item" ]] && continue
     _v_val=$(jq -r --arg s "$_v_order_item" '.services[$s] // empty' "$CONFIG_FILE" 2>/dev/null)
     if [[ -z "$_v_val" ]]; then
-      printf '%b\n' "  ${RED}x${RESET} Config error: service \"${_v_order_item}\" in deploy_order not found in services" >&2
+      printf '%b\n' "  ${RED}✗${RESET} Config error: service \"${_v_order_item}\" in deploy_order not found in services" >&2
       _v_errors=$(( _v_errors + 1 ))
     fi
   done < <(jq -r '.deploy_order[]' "$CONFIG_FILE" 2>/dev/null)
@@ -179,7 +179,7 @@ _config_validate() {
       case "$_v_health_type" in
         http|tcp|command) ;;
         *)
-          printf '%b\n' "  ${RED}x${RESET} Config error: invalid health type \"${_v_health_type}\" for \"${_v_svc_key}\" (must be http, tcp, or command)" >&2
+          printf '%b\n' "  ${RED}✗${RESET} Config error: invalid health type \"${_v_health_type}\" for \"${_v_svc_key}\" (must be http, tcp, or command)" >&2
           _v_errors=$(( _v_errors + 1 ))
           ;;
       esac
@@ -189,7 +189,7 @@ _config_validate() {
     _v_health_port=$(jq -r --arg s "$_v_svc_key" '.services[$s].health.port // empty' "$CONFIG_FILE" 2>/dev/null)
     if [[ -n "$_v_health_port" ]]; then
       if ! [[ "$_v_health_port" =~ ^[0-9]+$ ]] || (( _v_health_port <= 0 )); then
-        printf '%b\n' "  ${RED}x${RESET} Config error: health port must be a positive integer for \"${_v_svc_key}\" (got \"${_v_health_port}\")" >&2
+        printf '%b\n' "  ${RED}✗${RESET} Config error: health port must be a positive integer for \"${_v_svc_key}\" (got \"${_v_health_port}\")" >&2
         _v_errors=$(( _v_errors + 1 ))
       fi
     fi
@@ -208,7 +208,7 @@ _config_validate() {
       case "$_v_cred_mode" in
         off|save|session|always) ;;
         *)
-          printf '%b\n' "  ${RED}x${RESET} Config error: invalid credentials mode \"${_v_cred_mode}\" for \"${_v_svc_key}\" (must be off, save, session, or always)" >&2
+          printf '%b\n' "  ${RED}✗${RESET} Config error: invalid credentials mode \"${_v_cred_mode}\" for \"${_v_svc_key}\" (must be off, save, session, or always)" >&2
           _v_errors=$(( _v_errors + 1 ))
           ;;
       esac
@@ -223,7 +223,7 @@ _config_validate() {
     # Check if k8s object exists but deployment is empty
     _v_val=$(jq -r --arg s "$_v_svc_key" '.services[$s].k8s | has("deployment")' "$CONFIG_FILE" 2>/dev/null)
     if [[ "$_v_val" == "true" && -z "$_v_k8s_deploy" ]]; then
-      printf '%b\n' "  ${RED}x${RESET} Config error: k8s.deployment is empty for \"${_v_svc_key}\"" >&2
+      printf '%b\n' "  ${RED}✗${RESET} Config error: k8s.deployment is empty for \"${_v_svc_key}\"" >&2
       _v_errors=$(( _v_errors + 1 ))
     fi
 
@@ -231,7 +231,7 @@ _config_validate() {
     _v_k8s_ns=$(jq -r --arg s "$_v_svc_key" '.services[$s].k8s.namespace // empty' "$CONFIG_FILE" 2>/dev/null)
     _v_val=$(jq -r --arg s "$_v_svc_key" '.services[$s].k8s | has("namespace")' "$CONFIG_FILE" 2>/dev/null)
     if [[ "$_v_val" == "true" && -z "$_v_k8s_ns" ]]; then
-      printf '%b\n' "  ${RED}x${RESET} Config error: k8s.namespace is empty for \"${_v_svc_key}\"" >&2
+      printf '%b\n' "  ${RED}✗${RESET} Config error: k8s.namespace is empty for \"${_v_svc_key}\"" >&2
       _v_errors=$(( _v_errors + 1 ))
     fi
 
@@ -240,12 +240,12 @@ _config_validate() {
     if [[ "$_v_remote_enabled" == "true" ]]; then
       _v_remote_host=$(jq -r --arg s "$_v_svc_key" '.services[$s].remote.host // empty' "$CONFIG_FILE" 2>/dev/null)
       if [[ -z "$_v_remote_host" ]]; then
-        printf '%b\n' "  ${RED}x${RESET} Config error: remote.host is required when remote is enabled for \"${_v_svc_key}\"" >&2
+        printf '%b\n' "  ${RED}✗${RESET} Config error: remote.host is required when remote is enabled for \"${_v_svc_key}\"" >&2
         _v_errors=$(( _v_errors + 1 ))
       fi
       _v_remote_user=$(jq -r --arg s "$_v_svc_key" '.services[$s].remote.user // empty' "$CONFIG_FILE" 2>/dev/null)
       if [[ -z "$_v_remote_user" ]]; then
-        printf '%b\n' "  ${RED}x${RESET} Config error: remote.user is required when remote is enabled for \"${_v_svc_key}\"" >&2
+        printf '%b\n' "  ${RED}✗${RESET} Config error: remote.user is required when remote is enabled for \"${_v_svc_key}\"" >&2
         _v_errors=$(( _v_errors + 1 ))
       fi
     fi
@@ -258,7 +258,7 @@ _config_validate() {
     [[ -z "$_v_line" ]] && continue
     case "$_v_line" in
       E:*)
-        printf '%b\n' "  ${RED}x${RESET} Config error: ${_v_line#E:}" >&2
+        printf '%b\n' "  ${RED}✗${RESET} Config error: ${_v_line#E:}" >&2
         _v_errors=$(( _v_errors + 1 ))
         ;;
       W:*)
@@ -352,7 +352,8 @@ _config_validate_strategies() {
 # Load config from muster.json (or deploy.json fallback)
 load_config() {
   CONFIG_FILE=$(find_config) || {
-    err "No muster.json found. Run 'muster setup' first."
+    err "No muster project here (no muster.json in this or any parent directory)"
+    try_hint "muster setup   (or cd into a project — muster projects lists them)"
     exit 1
   }
   # Validate config structure on first load
@@ -382,9 +383,10 @@ with open(sys.argv[1]) as f:
     data = json.load(f)
 keys = sys.argv[2].strip('.').split('.')
 for k in keys:
-    if k: data = data.get(k, '')
-print(data if isinstance(data, str) else json.dumps(data))
-" "$CONFIG_FILE" "$query"
+    if k:
+        data = data.get(k) if isinstance(data, dict) else None
+print('null' if data is None else (data if isinstance(data, str) else json.dumps(data)))
+" "$CONFIG_FILE" "$query" 2>/dev/null
   else
     err "jq or python3 required to read config"
     exit 1
@@ -435,7 +437,7 @@ config_set() {
     local tmp="${CONFIG_FILE}.tmp"
     jq "$path = $value" "$CONFIG_FILE" > "$tmp" && mv "$tmp" "$CONFIG_FILE"
   else
-    err "jq required to modify config"
+    _need_cmd jq "needed to change muster.json"
     return 1
   fi
 }

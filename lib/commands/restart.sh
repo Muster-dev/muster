@@ -46,8 +46,7 @@ cmd_restart() {
       --json) json=true; shift ;;
       --yes) approve=true; shift ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster restart --help' for usage."
+        _unknown_flag "$1" restart
         return 1
         ;;
       *)
@@ -80,8 +79,7 @@ cmd_restart() {
     if [[ "$json" == "true" ]]; then
       _json_error "unknown_service" "Unknown service: ${target}"
     else
-      err "Unknown service: ${target}"
-      printf '  %bServices in this project:%b %s\n' "$DIM" "$RESET" "$(config_services | tr '\n' ' ')"
+      _unknown_service "$target"
     fi
     return 1
   fi

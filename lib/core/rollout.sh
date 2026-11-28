@@ -161,7 +161,7 @@ _ro_say() {
 _ro_info() { _ro_say "  ${ACCENT}>${RESET} $1"; }
 _ro_ok()   { _ro_say "  ${GREEN}✓${RESET} $1"; }
 _ro_warn() { _ro_say "  ${YELLOW}!${RESET} $1"; }
-_ro_err()  { _ro_say "  ${RED}x${RESET} $1"; }
+_ro_err()  { _ro_say "  ${RED}✗${RESET} $1"; }
 
 # ── Interrupts ──
 # deploy.sh's INT/TERM trap (and _run_with_timeout) set _MUSTER_CANCELLED;

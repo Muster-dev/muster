@@ -83,8 +83,8 @@ _ask_help() {
   echo ""
   echo "Ask the Muster Assistant about this project: why a deploy failed, what a"
   echo "log means, how to fix a hook. It can read status, logs, history and hooks"
-  echo "on this machine, and propose actions (deploy, rollback, restart, promote/abort, hook"
-  echo "edits) that only run after you approve them."
+  echo "on this machine, and propose actions (deploy, rollback, restart,"
+  echo "promote/abort, hook edits) that only run after you approve them."
   echo ""
   echo "With --server it asks about a fleet server instead, from any directory:"
   echo "status, logs, history and hook approvals are read on that server (cloud"
@@ -1202,7 +1202,7 @@ _ask_run_tool() {
 
   if [[ "$_ASK_JSON" != "true" && "$kind" == "action" ]]; then
     if [[ "$is_error" == "true" ]]; then
-      printf '  %bx%b %s failed\n' "$RED" "$RESET" "$summary"
+      printf '  %b✗%b %s failed\n' "$RED" "$RESET" "$summary"
       printf '%s\n' "$content" | tail -5 | while IFS= read -r l; do printf '    %b%s%b\n' "$DIM" "$l" "$RESET"; done
     else
       printf '  %b*%b Done\n' "$GREEN" "$RESET"
@@ -1369,11 +1369,15 @@ _ask_remote_setup() {
   fi
   if ! fleet_load_config; then
     _ask_fail "no_fleet" "No fleet configured on this computer, so there is no server '${name}'."
-    [[ "$_ASK_JSON" == "true" ]] || printf '  %bAdd it with: muster fleet add %s user@host --mode muster%b\n' "$DIM" "$name" "$RESET"
+    [[ "$_ASK_JSON" == "true" ]] || try_hint "muster fleet add ${name} user@host --mode muster"
     return 1
   fi
   if ! _fleet_machine_exists "$name" || ! _fleet_load_machine "$name"; then
-    _ask_fail "unknown_server" "No server named '${name}' in the fleet (see: muster fleet list)"
+    if [[ "$_ASK_JSON" == "true" ]]; then
+      _ask_fail "unknown_server" "No server named '${name}' in the fleet (see: muster fleet list)"
+    else
+      _unknown_server "$name"
+    fi
     return 1
   fi
   _ASK_SERVER_TRANSPORT="${_FM_TRANSPORT:-ssh}"
@@ -1505,8 +1509,7 @@ cmd_ask() {
         break
         ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster ask --help' for usage."
+        _unknown_flag "$1" ask
         return 1
         ;;
       *) question="${question:+$question }$1" ;;

@@ -16,8 +16,9 @@ _ci_usage() {
   echo "  init github       Write .github/workflows/muster-deploy.yml (shows it first)"
   echo "  init gitlab       Write .gitlab-ci.yml (shows it first)"
   echo "  env [--json]      List the secrets and env vars a CI deploy needs"
-  echo "  run <command>     Run deploy|rollback|restart|status|fleet-deploy|fleet-rollback|"
-  echo "                    fleet-restart|fleet-status for CI (logs, summary, outputs)"
+  echo "  run <command>     Run a command for CI (grouped logs, summary, outputs):"
+  echo "                    deploy rollback restart status fleet-deploy"
+  echo "                    fleet-rollback fleet-restart fleet-status"
   echo ""
   echo "init flags:"
   echo "  --yes, -y         Write the file without asking"
@@ -53,10 +54,7 @@ cmd_ci() {
     run) _ci_cmd_run "$@" ;;
     ""|-h|--help|help) _ci_usage ;;
     *)
-      err "Unknown ci command: ${sub}"
-      source "$MUSTER_ROOT/lib/core/suggest.sh"
-      _suggest_print "$sub" init env run || true
-      echo "Run 'muster ci --help' for usage."
+      _unknown_command ci "$sub" init env run
       return 1
       ;;
   esac
@@ -170,7 +168,7 @@ _ci_require_project() {
     return 1
   fi
   export CONFIG_FILE
-  has_cmd jq || { err "jq is required"; return 1; }
+  _need_cmd jq || return 1
 }
 
 # ══════════════════════════════════════════════════════════════
@@ -183,7 +181,7 @@ _ci_cmd_env() {
     case "$1" in
       --json) json=true; shift ;;
       -h|--help) echo "Usage: muster ci env [--json]"; return 0 ;;
-      *) err "Unknown flag: $1"; return 1 ;;
+      *) _unknown_flag "$1" ci; return 1 ;;
     esac
   done
   _ci_require_project || return 1
@@ -614,7 +612,7 @@ _ci_cmd_run() {
       --output) output_file="${2:-}"; shift 2 ;;
       --args) extra="${2:-}"; shift 2 ;;
       -h|--help) _ci_usage; return 0 ;;
-      -*) err "Unknown flag: $1"; return 1 ;;
+      -*) _unknown_flag "$1" ci; return 1 ;;
       *) if [[ -z "$command" ]]; then command="$1"; else pos[${#pos[@]}]="$1"; fi; shift ;;
     esac
   done
@@ -666,7 +664,7 @@ _ci_cmd_run() {
     deploy|rollback|restart|status) _ci_require_project || return 1 ;;
   esac
 
-  has_cmd jq || { err "jq is required"; return 1; }
+  _need_cmd jq || return 1
   _CIR_TMP=$(mktemp -d "${TMPDIR:-/tmp}/muster-ci.XXXXXX") || return 1
   trap '_ci_run_cleanup; exit 130' INT TERM
 

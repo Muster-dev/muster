@@ -11,7 +11,7 @@ _fleet_cmd_sync() {
       --dry-run)  dry_run="true"; shift ;;
       --service)  service_filter="$2"; shift 2 ;;
       --all)      sync_all="true"; shift ;;
-      -*)         err "Unknown flag: $1"; return 1 ;;
+      -*)         _unknown_flag "$1" fleet; return 1 ;;
       *)          target="$1"; shift ;;
     esac
   done
@@ -39,10 +39,8 @@ _fleet_cmd_sync() {
       machines="$group_machines"
     else
       # Single machine — verify it exists
-      local exists
-      exists=$(jq -r --arg n "$target" '.machines[$n] // empty' "$FLEET_CONFIG_FILE" 2>/dev/null)
-      if [[ -z "$exists" ]]; then
-        err "Server or group '${target}' not found"
+      if ! _in_list "$target" "$(fleet_machines 2>/dev/null)"; then
+        _unknown_server "$target" "server or group"
         return 1
       fi
       machines="$target"
@@ -313,7 +311,7 @@ _fleet_cmd_setup_user() {
     case "$1" in
       --user)        username="$2"; shift 2 ;;
       --project-dir) project_dir="$2"; shift 2 ;;
-      -*)            err "Unknown flag: $1"; return 1 ;;
+      -*)            _unknown_flag "$1" fleet; return 1 ;;
       *)             machine="$1"; shift ;;
     esac
   done

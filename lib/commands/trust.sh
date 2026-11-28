@@ -22,8 +22,7 @@ cmd_trust() {
       fi
       ;;
     *)
-      err "Unknown trust command: $1"
-      echo "Run 'muster trust --help' for usage."
+      _unknown_command trust "$1" requests accept reject trusted revoke identity
       return 1
       ;;
   esac
@@ -343,7 +342,7 @@ _trust_cmd_help() {
   echo "  revoke <# or fp>     Revoke a trusted deployer"
   echo "  identity              Show this machine's fingerprint"
   echo ""
-  echo "When another machine runs 'muster group add' targeting this host,"
+  echo "When another computer runs 'muster group add' targeting this server,"
   echo "a trust request is created. Accept it to allow deploys."
   echo ""
   echo "Examples:"

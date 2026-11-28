@@ -121,8 +121,7 @@ cmd_addon() {
       addon_list
       ;;
     *)
-      err "Unknown addon command: ${action}"
-      echo "Usage: muster addon [add|remove|list]"
+      _unknown_command addon "$action" add remove list
       return 1
       ;;
   esac

@@ -10,14 +10,19 @@ _mcp_cmd_usage() {
   echo "Usage: muster mcp <command>"
   echo ""
   echo "Commands:"
-  echo "  install <client>   Print the MCP config for a client (claude, claude-desktop, cursor, vscode)"
-  echo "      --allow-actions  Enable deploy/rollback/restart/promote/abort/flag tools (default: read-only)"
-  echo "      --project DIR    Project the server attaches to (default: this project)"
-  echo "      --write          Merge it into the client's config file (shows the diff first)"
+  echo "  install <client>   MCP config for claude, claude-desktop, cursor or vscode"
+  echo "      --allow-actions  Allow deploy/rollback/restart/promote/abort/flag tools"
+  echo "                       (default: read-only)"
+  echo "      --project DIR    Project the server attaches to (default: this one)"
+  echo "      --write          Merge it into the client's config (shows the diff)"
   echo "      --yes            Write without asking (needed without a TTY)"
   echo "  doctor [--json]    Start the server, check the handshake and list its tools"
   echo "  serve [flags]      Run the MCP server on stdio (same as muster-mcp)"
   echo "  tools              List the tools the server exposes"
+  echo ""
+  echo "Examples:"
+  echo "  muster mcp install claude --write"
+  echo "  muster mcp doctor"
   echo ""
   echo "Docs: docs/mcp.md"
 }
@@ -30,8 +35,7 @@ cmd_mcp() {
     tools) shift; _mcp_cmd_tools "$@" ;;
     -h | --help | help | "") _mcp_cmd_usage ;;
     *)
-      err "Unknown mcp command: $1"
-      _mcp_cmd_usage
+      _unknown_command mcp "$1" install doctor serve tools
       return 1
       ;;
   esac
@@ -78,7 +82,7 @@ _mcp_cmd_install() {
         [[ "${2:-}" =~ ^[A-Za-z0-9_-]+$ ]] || { err "--name must be letters, digits, - or _"; return 1; }
         name="$2"; shift 2 ;;
       -h | --help) _mcp_cmd_usage; return 0 ;;
-      -*) err "Unknown flag: $1"; return 1 ;;
+      -*) _unknown_flag "$1" mcp; return 1 ;;
       *)
         [[ -n "$client" ]] && { err "One client at a time"; return 1; }
         client="$1"; shift ;;
@@ -91,7 +95,7 @@ _mcp_cmd_install() {
   esac
   [[ "$client" == "claude-code" ]] && client="claude"
   [[ "$client" == "code" ]] && client="vscode"
-  has_cmd jq || { err "jq is required (brew install jq / apt install jq)"; return 1; }
+  _need_cmd jq "muster-mcp needs it" || return 1
 
   project=$(_mcp_cmd_project "$project") || return 1
   local cmd="$MUSTER_ROOT/bin/muster-mcp"
@@ -213,7 +217,7 @@ _mcp_cmd_install() {
 }
 
 _mcp_cmd_tools() {
-  has_cmd jq || { err "jq is required"; return 1; }
+  _need_cmd jq || return 1
   "$MUSTER_ROOT/bin/muster-mcp" --list-tools 2>/dev/null | jq -r '.[] |
     "\(.name)\t\(if .annotations.readOnlyHint then "read" elif .annotations.destructiveHint then "action, destructive" else "action" end)\t\(.title)"' |
     while IFS=$'\t' read -r n k t; do
@@ -230,7 +234,7 @@ _mcp_cmd_doctor() {
       --json) json=true; shift ;;
       --project | -p) project="${2:-}"; shift 2 ;;
       -h | --help) _mcp_cmd_usage; return 0 ;;
-      *) err "Unknown flag: $1"; return 1 ;;
+      *) _unknown_flag "$1" mcp; return 1 ;;
     esac
   done
   local checks="" failures=0
@@ -243,7 +247,7 @@ _mcp_cmd_doctor() {
     if [[ "$json" == "true" ]]; then
       printf '{"ok":false,"checks":[{"name":"jq","status":"fail","detail":"jq is not installed"}]}\n'
     else
-      err "jq is not installed (brew install jq / apt install jq): muster-mcp needs it"
+      _need_cmd jq "muster-mcp needs it"
     fi
     return 1
   fi
@@ -325,7 +329,7 @@ _mcp_cmd_doctor() {
       case "$s" in
         pass) printf '  %b✓%b %s %b%s%b\n' "$GREEN" "$RESET" "$n" "$DIM" "$d" "$RESET" ;;
         warn) printf '  %b!%b %s %b%s%b\n' "$YELLOW" "$RESET" "$n" "$DIM" "$d" "$RESET" ;;
-        *) printf '  %bx%b %s %b%s%b\n' "$RED" "$RESET" "$n" "$DIM" "$d" "$RESET" ;;
+        *) printf '  %b✗%b %s %b%s%b\n' "$RED" "$RESET" "$n" "$DIM" "$d" "$RESET" ;;
       esac
     done
     echo ""

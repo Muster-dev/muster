@@ -10,18 +10,26 @@ source "$MUSTER_ROOT/lib/core/env_store.sh"
 
 _flag_usage() {
   cat <<'EOF'
-Usage: muster flag <command> [options]
+Usage: muster flag <command> [flags]
 
-  list [--env E] [--json]                  flags, values and env var names
-  get NAME [--env E] [--json]              current value
-  set NAME VALUE [--env E] [--local] [--type bool|string|number|json] [-m MSG] [--json]
-                                           (put -- before NAME VALUE when VALUE starts with -)
-  toggle NAME [--env E] [--local]          flip a bool flag
-  unset NAME [--env E]                     remove a flag from an env
-  reset [NAME] --local                     drop your local overrides
+Feature flags per environment (flagd JSON in .muster/env/).
+
+Commands:
+  list      Flags, values and env var names [--env E] [--json]
+  get       Current value of NAME [--env E] [--json]
+  set       Set NAME VALUE [--env E] [--local] [-m MSG] [--json]
+            [--type bool|string|number|json]; put -- before NAME VALUE
+            when VALUE starts with -
+  toggle    Flip a bool flag NAME [--env E] [--local]
+  unset     Remove NAME from an env [--env E]
+  reset     Drop your local overrides [NAME] --local
 
 VALUE: on/off/true/false for bool flags, a variant name, or any value.
-Flags reach your app as MUSTER_FLAG_<NAME> and via MUSTER_FLAGS_FILE (flagd JSON).
+Your app reads MUSTER_FLAG_<NAME>, or MUSTER_FLAGS_FILE (flagd JSON).
+
+Examples:
+  muster flag set new_checkout on --env staging
+  muster flag toggle new_checkout --local
 EOF
 }
 
@@ -37,8 +45,7 @@ cmd_flag() {
     reset) _flag_cmd_reset "$@" ;;
     "" | help | --help | -h) _flag_usage ;;
     *)
-      err "Unknown flag command: $sub"
-      printf '  Run: muster flag help\n'
+      _unknown_command flag "$sub" list get set toggle unset reset
       return 1
       ;;
   esac
@@ -46,7 +53,7 @@ cmd_flag() {
 
 _FLAG_ROOT=""
 _flag_root() {
-  has_cmd jq || { err "muster flag needs jq"; return 1; }
+  _need_cmd jq "muster flag needs it" || return 1
   _FLAG_ROOT=$(_env_root)
   if ! _env_store_present "$_FLAG_ROOT"; then
     err "muster env is not set up in $_FLAG_ROOT (muster env init)"
@@ -82,7 +89,7 @@ _flag_cmd_list() {
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
       --json) json=true; shift ;;
-      *) err "Unknown option: $1"; return 1 ;;
+      *) _unknown_flag "$1" flag; return 1 ;;
     esac
   done
   _flag_root || return 1
@@ -113,7 +120,7 @@ _flag_cmd_get() {
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
       --json) json=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *) name="$1"; shift ;;
     esac
   done
@@ -203,7 +210,7 @@ _flag_set_impl() {
           shift
         done
         ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *)
         if [[ -z "$name" ]]; then name="$1"; else value="$1"; have_value=true; fi
         shift
@@ -261,7 +268,7 @@ _flag_cmd_toggle() {
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
       --local) local_only=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *) name="$1"; shift ;;
     esac
   done
@@ -289,7 +296,7 @@ _flag_cmd_unset() {
     case "$1" in
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *) name="$1"; shift ;;
     esac
   done
@@ -312,7 +319,7 @@ _flag_cmd_reset() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --local) local_only=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *) name="$1"; shift ;;
     esac
   done

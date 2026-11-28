@@ -40,7 +40,7 @@ _fleet_cmd_deploy() {
         return 0
         ;;
       --*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)
@@ -76,8 +76,9 @@ _fleet_cmd_deploy() {
       done <<< "$group_members"
     else
       # Single machine
-      if ! _fleet_load_machine "$target" 2>/dev/null; then
-        err "Unknown server or group: ${target}"
+      if ! _in_list "$target" "$(fleet_machines 2>/dev/null)" \
+        || ! _fleet_load_machine "$target" 2>/dev/null; then
+        _unknown_server "$target" "server or group"
         return 1
       fi
       machines[0]="$target"
@@ -672,7 +673,7 @@ _fleet_deploy_rolling() {
     _fleet_deploy_one "$machine" || svc_rc=$?
 
     if [[ $svc_rc -ne 0 ]]; then
-      printf '%b\n' "  ${RED}x${RESET} Deploy failed on ${machine}"
+      printf '%b\n' "  ${RED}✗${RESET} Deploy failed on ${machine}"
       failed=$((failed + 1))
 
       MUSTER_DEPLOY_STATUS="failed"
@@ -757,7 +758,7 @@ _fleet_deploy_rolling() {
         esac
       fi
     else
-      printf '%b\n' "  ${GREEN}*${RESET} Deploy complete on ${machine}"
+      printf '%b\n' "  ${GREEN}✓${RESET} Deploy complete on ${machine}"
     fi
 
     echo ""

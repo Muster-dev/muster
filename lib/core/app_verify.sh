@@ -185,80 +185,53 @@ _app_verify_full() {
     _APP_VERIFY_FILE_COUNT=$(printf '%s' "$manifest_json" | sed 's/.*"file_count":\([0-9]*\).*/\1/')
   fi
 
-  # Build list of expected files from manifest
-  local expected_files=""
+  # "sha<TAB>path" for every manifest entry (one jq call, not one per file)
+  local pairs=""
   if command -v jq >/dev/null 2>&1; then
-    expected_files=$(printf '%s' "$manifest_json" | jq -r '.files | keys[]' 2>/dev/null)
+    pairs=$(printf '%s' "$manifest_json" | jq -r '.files | to_entries[] | "\(.value.sha256 // "")\t\(.key)"' 2>/dev/null)
   else
-    # Fallback: extract keys from the files object
-    expected_files=$(printf '%s' "$manifest_json" \
-      | sed 's/.*"files":{//;s/}}//' \
-      | grep -o '"[^"]*":{"sha256"' \
-      | sed 's/":{"sha256"//;s/"//g')
+    pairs=$(printf '%s' "$manifest_json" \
+      | grep -o '"[^"]*":{"sha256":"[a-f0-9]*"' \
+      | sed 's/^"\([^"]*\)":{"sha256":"\([a-f0-9]*\)"/\2	\1/')
   fi
 
-  # Check each expected file
-  while IFS= read -r relpath; do
+  # Hash every present file in one shasum -c run
+  local check_input="" relpath sha nl=$'\n'
+  while IFS=$'\t' read -r sha relpath; do
+    [[ -z "$relpath" || -z "$sha" ]] && continue
+    [[ -f "$root/$relpath" ]] && check_input="${check_input}${sha}  ${relpath}${nl}"
+  done <<< "$pairs"
+  local ok_list="$nl"
+  if [[ -n "$check_input" ]]; then
+    local line
+    while IFS= read -r line; do
+      [[ "$line" == *": OK" ]] && ok_list="${ok_list}${line%: OK}${nl}"
+    done < <(cd "$root" && printf '%s' "$check_input" | shasum -a 256 -c 2>/dev/null)
+  fi
+
+  # Results in manifest order
+  local expected_list="$nl"
+  while IFS=$'\t' read -r sha relpath; do
     [[ -z "$relpath" ]] && continue
-    local fullpath="$root/$relpath"
-
+    expected_list="${expected_list}${relpath}${nl}"
     _APP_VERIFY_FILES[${#_APP_VERIFY_FILES[@]}]="$relpath"
-
-    if [[ ! -f "$fullpath" ]]; then
+    if [[ ! -f "$root/$relpath" ]]; then
       _APP_VERIFY_RESULTS[${#_APP_VERIFY_RESULTS[@]}]="missing"
       _APP_VERIFY_MISSING=$(( _APP_VERIFY_MISSING + 1 ))
-      continue
-    fi
-
-    # Get expected hash
-    local expected_sha=""
-    if command -v jq >/dev/null 2>&1; then
-      expected_sha=$(printf '%s' "$manifest_json" | jq -r --arg f "$relpath" '.files[$f].sha256 // ""' 2>/dev/null)
-    else
-      # Escape regex metacharacters in filename for grep safety
-      local safe_relpath
-      safe_relpath=$(printf '%s' "$relpath" | sed 's/[][\\.^$*+?{}()|]/\\&/g')
-      expected_sha=$(printf '%s' "$manifest_json" \
-        | grep -o "\"${safe_relpath}\":{\"sha256\":\"[a-f0-9]*\"" \
-        | sed 's/.*"sha256":"//;s/"//')
-    fi
-
-    # Empty hash = extraction failed or file not in manifest — treat as tampered
-    if [[ -z "$expected_sha" ]]; then
-      _APP_VERIFY_RESULTS[${#_APP_VERIFY_RESULTS[@]}]="tampered"
-      _APP_VERIFY_TAMPERED=$(( _APP_VERIFY_TAMPERED + 1 ))
-      continue
-    fi
-
-    local actual_sha
-    actual_sha=$(shasum -a 256 "$fullpath" 2>/dev/null | cut -d' ' -f1)
-
-    if [[ -n "$actual_sha" && "$actual_sha" == "$expected_sha" ]]; then
+    elif [[ -n "$sha" && "$ok_list" == *"${nl}${relpath}${nl}"* ]]; then
       _APP_VERIFY_RESULTS[${#_APP_VERIFY_RESULTS[@]}]="pass"
       _APP_VERIFY_PASS=$(( _APP_VERIFY_PASS + 1 ))
     else
+      # Wrong hash, or no hash in the manifest
       _APP_VERIFY_RESULTS[${#_APP_VERIFY_RESULTS[@]}]="tampered"
       _APP_VERIFY_TAMPERED=$(( _APP_VERIFY_TAMPERED + 1 ))
     fi
-  done <<< "$expected_files"
+  done <<< "$pairs"
 
-  # Check for extra files not in manifest
+  # Files muster ships that the manifest doesn't list
   while IFS= read -r relpath; do
     [[ -z "$relpath" ]] && continue
-    local in_manifest=false
-
-    if command -v jq >/dev/null 2>&1; then
-      local check
-      check=$(printf '%s' "$manifest_json" | jq -r --arg f "$relpath" '.files[$f] // empty' 2>/dev/null)
-      [[ -n "$check" ]] && in_manifest=true
-    else
-      # Use grep -F for literal string match (no regex interpretation)
-      if printf '%s' "$manifest_json" | grep -qF "\"${relpath}\":" 2>/dev/null; then
-        in_manifest=true
-      fi
-    fi
-
-    if [[ "$in_manifest" == "false" ]]; then
+    if [[ "$expected_list" != *"${nl}${relpath}${nl}"* ]]; then
       _APP_VERIFY_FILES[${#_APP_VERIFY_FILES[@]}]="$relpath"
       _APP_VERIFY_RESULTS[${#_APP_VERIFY_RESULTS[@]}]="extra"
       _APP_VERIFY_EXTRA=$(( _APP_VERIFY_EXTRA + 1 ))

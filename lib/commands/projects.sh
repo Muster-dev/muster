@@ -27,8 +27,7 @@ cmd_projects() {
       --prune) _prune=true; shift ;;
       --remove) _remove_path="${2:-}"; shift; shift 2>/dev/null || true ;;
       --*)
-        err "Unknown flag: $1"
-        echo "Run 'muster projects --help' for usage."
+        _unknown_flag "$1" projects
         return 1
         ;;
       *)
@@ -63,7 +62,7 @@ cmd_projects() {
   # Handle remove
   if [[ -n "$_remove_path" ]]; then
     if ! has_cmd jq; then
-      err "jq is required"
+      _need_cmd jq
       return 1
     fi
     _registry_ensure_file
@@ -92,7 +91,7 @@ cmd_projects() {
   _registry_ensure_file
 
   if ! has_cmd jq; then
-    err "jq is required for the projects command."
+    _need_cmd jq
     return 1
   fi
 
@@ -154,7 +153,7 @@ _projects_manage() {
   _registry_ensure_file
 
   if ! has_cmd jq; then
-    err "jq is required for project management."
+    _need_cmd jq
     return 1
   fi
 

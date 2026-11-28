@@ -34,7 +34,7 @@ cmd_hooks() {
         echo ""
         echo "Commands:"
         echo "  verify [service]          Check hooks against integrity manifest"
-        echo "  approve [service] [--yes] Approve hooks on this machine (prompts on TTY; --yes for CI)"
+        echo "  approve [service] [--yes] Approve hooks on this machine (--yes: no prompt)"
         echo "  approve --yes [service...] --json"
         echo "                            Approve without a prompt, JSON result (frontends)"
         echo "  status [--json]           Approval state of every hook, muster.json and .env"
@@ -56,8 +56,7 @@ cmd_hooks() {
         ;;
       --json) _json_mode=true; shift ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster hooks --help' for usage."
+        _unknown_flag "$1" hooks
         return 1
         ;;
       *)
@@ -105,8 +104,12 @@ cmd_hooks() {
       [[ "$_s" == "$_service" ]] && _found=true
     done <<< "$services"
     if [[ "$_found" == "false" ]]; then
-      err "Unknown service: $_service"
-      echo "Run 'muster hooks' to see available services."
+      # A typo of a subcommand (aprove) reads better than "unknown service"
+      if [[ -n "$(_suggest_closest "$_service" verify approve status lock unlock)" ]]; then
+        _unknown_command hooks "$_service" verify approve status lock unlock
+      else
+        _unknown_service "$_service"
+      fi
       return 1
     fi
   fi
@@ -258,7 +261,7 @@ _hooks_service_detail() {
       if _hook_trust_exists "$_proj_dir"; then
         _hook_manifest_verify "$_hp" "$_proj_dir"
         case $? in
-          0) _integrity_icon=" ${GREEN}✓${RESET}" ;;
+          0) _integrity_icon=" ${DIM}approved${RESET}" ;;
           1) _integrity_icon=" ${RED}tampered${RESET}" ;;
           2) _integrity_icon=" ${YELLOW}unsigned${RESET}" ;;
         esac
@@ -482,8 +485,7 @@ _hooks_cmd_approve() {
         return 0
         ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster hooks approve --help' for usage."
+        _unknown_flag "$1" hooks
         return 1
         ;;
       *)

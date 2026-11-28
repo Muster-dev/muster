@@ -174,7 +174,7 @@ _fleet_remote_resolve() {
     if [[ "$json_mode" == "true" ]]; then
       _json_error "unknown_server" "No server named '${server}' in the fleet (see: muster fleet list)"
     else
-      err "No server named '${server}' in the fleet (see: muster fleet list)"
+      _unknown_server "$server"
     fi
     return 1
   fi
@@ -273,7 +273,7 @@ _fleet_cmd_logs() {
         ;;
       --help|-h) _fleet_logs_help; return 0 ;;
       -*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)
@@ -473,7 +473,7 @@ _fleet_cmd_restart() {
       --json) json_mode=true; shift ;;
       --help|-h) _fleet_restart_help; return 0 ;;
       -*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)
@@ -650,7 +650,7 @@ _fleet_cmd_history() {
       --all|-a) all=true; shift ;;
       --help|-h) _fleet_history_help; return 0 ;;
       -*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)

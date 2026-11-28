@@ -20,7 +20,8 @@ cmd_rollback() {
       --help|-h)
         echo "Usage: muster rollback [--yes] [--json] [service]"
         echo ""
-        echo "Rollback a service to its previous state. Without a service name, pick interactively."
+        echo "Roll a service back to its previous deploy. Without a service name, pick"
+        echo "one interactively."
         echo ""
         echo "Flags:"
         echo "  --yes    Approve changed/unapproved hooks without review (CI; same as"
@@ -34,8 +35,7 @@ cmd_rollback() {
       --yes) _approve_hooks=true; shift ;;
       --json) _json_mode=true; shift ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster rollback --help' for usage."
+        _unknown_flag "$1" rollback
         return 1
         ;;
       *)

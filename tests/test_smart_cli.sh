@@ -192,4 +192,29 @@ _test "doctor --fix makes hooks executable" test -x "$D/.muster/hooks/web/deploy
 _test_contains "risky fixes are printed, not run, without a TTY" "run: kill 99999" "$_out"
 _mock_cmd lsof 'exit 1'
 
+# ────────────────────────────────────────
+echo ""
+echo "  Output helpers"
+# ────────────────────────────────────────
+_test_eq "UTF-8 symbols" "✓ ✗ ! › •" "$(LC_ALL=en_US.UTF-8 bash -c 'source "$1/lib/core/logger.sh"; echo "$SYM_OK $SYM_ERR $SYM_WARN $SYM_INFO $SYM_BULLET"' _ "$MUSTER_ROOT")"
+_test_contains "err uses the error symbol" "${SYM_ERR} boom" "$(err boom)"
+_test_contains "ok uses the ok symbol" "${SYM_OK} done" "$(ok done)"
+_test_contains "info uses the info symbol" "${SYM_INFO} note" "$(info note)"
+_test_eq "try_hint is indented under the error" "    Try: muster fleet --help" "$(try_hint "muster fleet --help")"
+_out=$(next_hints "muster status" "Health" "muster history" "What changed" "@Later" "" "muster ci init github" "CI")
+_test_contains "next_hints heading" "Next:" "$_out"
+_test_contains "next_hints aligns descriptions" "    muster status          Health" "$_out"
+_test_contains "next_hints extra section" "Later:" "$_out"
+_test_eq "next_hints is quiet with --quiet" "" "$(MUSTER_QUIET=true next_hints "muster status" "Health")"
+_test_eq "ASCII fallback for a non-UTF-8 locale" "  x boom" "$(LC_ALL=C bash -c 'source "$1/lib/core/logger.sh"; RED="" RESET=""; err boom' _ "$MUSTER_ROOT")"
+_test_eq "MUSTER_ASCII=1 forces ASCII" "  * done" "$(MUSTER_ASCII=1 MUSTER_QUIET=false bash -c 'source "$1/lib/core/logger.sh"; GREEN="" RESET=""; ok done' _ "$MUSTER_ROOT")"
+_test "_in_list finds a line" _in_list api "$(printf 'api\nworker')"
+_test "_in_list rejects a substring" bash -c 'source "$1/lib/core/utils.sh" 2>/dev/null; ! _in_list ap "$(printf "api\nworker")"' _ "$MUSTER_ROOT"
+_test "_in_list rejects empty" bash -c 'source "$1/lib/core/utils.sh" 2>/dev/null; ! _in_list "" "$(printf "api\n")"' _ "$MUSTER_ROOT"
+_out=$(_need_cmd definitely-not-a-tool-xyz "for tests" 2>&1) || true
+_test_contains "_need_cmd names the tool and why" "definitely-not-a-tool-xyz is not installed (for tests)" "$_out"
+_test_contains "_need_cmd prints one install line" "Install:" "$_out"
+_test_contains "jq install hint" "jq" "$(_install_hint jq)"
+_test_contains "muster-tunnel install hint" "getmuster.dev/fleet-cloud/install.sh" "$(_install_hint muster-tunnel)"
+
 _test_summary

@@ -49,8 +49,8 @@ _settings_open_config() {
 # ── Non-interactive global settings ──
 
 _settings_global_cli() {
-  local key="$1"
-  shift
+  local key="${1:-}"
+  [[ $# -gt 0 ]] && shift
 
   # No key: dump all global settings
   if [[ -z "$key" ]]; then
@@ -63,10 +63,13 @@ _settings_global_cli() {
     tui_mode|color_mode|log_color_mode|log_retention_days|default_stack|default_health_timeout|scanner_exclude|update_check|update_mode|minimal|machine_role|deploy_password|signing|service_lock_timeout|deploy_name|assistant) ;;
     *)
       err "Unknown global setting: ${key}"
-      echo "  Valid keys: tui_mode, color_mode, log_color_mode, log_retention_days, default_stack,"
-      echo "              default_health_timeout, scanner_exclude, update_check, update_mode, minimal,"
-      echo "              machine_role, deploy_password, signing, service_lock_timeout, deploy_name,"
-      echo "              assistant"
+      _suggest_print "$key" tui_mode color_mode log_color_mode log_retention_days default_stack \
+        default_health_timeout scanner_exclude update_check update_mode minimal machine_role \
+        deploy_password signing service_lock_timeout deploy_name assistant || true
+      echo "    Valid keys: tui_mode, color_mode, log_color_mode, log_retention_days,"
+      echo "      default_stack, default_health_timeout, scanner_exclude, update_check,"
+      echo "      update_mode, minimal, machine_role, deploy_password, signing,"
+      echo "      service_lock_timeout, deploy_name, assistant"
       return 1
       ;;
   esac
@@ -521,8 +524,7 @@ cmd_settings() {
 
   # Reject unknown flags
   if [[ "${1:-}" == --* ]]; then
-    err "Unknown flag: $1"
-    echo "Run 'muster settings --help' for usage."
+    _unknown_flag "$1" settings
     return 1
   fi
 

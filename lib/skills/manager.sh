@@ -118,8 +118,7 @@ cmd_skill() {
       skill_marketplace "${args[@]}"
       ;;
     *)
-      err "Unknown skill command: ${action}"
-      echo "Usage: muster skill [--global] [add|create|remove|list|run|configure|enable|disable|marketplace]"
+      _unknown_command skill "$action" add create remove list run configure enable disable marketplace
       exit 1
       ;;
   esac
@@ -451,7 +450,7 @@ skill_configure() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for skill configuration"
+    _need_cmd jq
     return 1
   fi
 

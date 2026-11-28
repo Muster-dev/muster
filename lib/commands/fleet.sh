@@ -134,8 +134,9 @@ cmd_fleet() {
       fi
       ;;
     *)
-      err "Unknown fleet command: $1"
-      echo "Run 'muster fleet --help' for usage."
+      _unknown_command fleet "$1" init add remove pair list test group ungroup deploy status \
+        rollback logs restart history sync keygen trust-key list-keys revoke-key setup-user edit \
+        install-agent agent-status remove-agent setup skill
       return 1
       ;;
   esac
@@ -906,7 +907,7 @@ _fleet_cmd_add() {
         return 0
         ;;
       --*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)
@@ -1074,7 +1075,7 @@ _fleet_cmd_pair() {
         return 0
         ;;
       --*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)
@@ -1096,7 +1097,7 @@ _fleet_cmd_pair() {
 
   # Verify machine exists
   if ! _fleet_load_machine "$name" 2>/dev/null; then
-    err "Machine '${name}' not found"
+    _unknown_server "$name"
     return 1
   fi
 
@@ -1365,7 +1366,7 @@ _fleet_cmd_test() {
         return 0
         ;;
       --*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *) target="$1"; shift ;;
@@ -1402,6 +1403,10 @@ _fleet_cmd_test() {
         machines_to_test[${#machines_to_test[@]}]="$m"
       done <<< "$group_members"
     else
+      if [[ "$json_mode" != "true" ]] && ! _fleet_machine_exists "$target"; then
+        _unknown_server "$target" "server or group"
+        return 1
+      fi
       machines_to_test[0]="$target"
     fi
   fi
@@ -1507,7 +1512,7 @@ _fleet_cmd_group() {
   local _m
   for _m in "$@"; do
     if ! _fleet_load_machine "$_m" 2>/dev/null; then
-      err "Machine '${_m}' not found"
+      _unknown_server "$_m"
       return 1
     fi
   done
@@ -1548,7 +1553,7 @@ _fleet_cmd_status() {
         return 0
         ;;
       --*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)
@@ -1584,6 +1589,10 @@ _fleet_cmd_status() {
         machines[${#machines[@]}]="$m"
       done <<< "$group_members"
     else
+      if [[ "$json_mode" != "true" ]] && ! _in_list "$target" "$(fleet_machines 2>/dev/null)"; then
+        _unknown_server "$target" "server or group"
+        return 1
+      fi
       machines[0]="$target"
     fi
   else
@@ -1811,7 +1820,7 @@ _fleet_skill_list() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for fleet skill management"
+    _need_cmd jq
     return 1
   fi
 
@@ -1863,7 +1872,7 @@ _fleet_skill_enable() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for fleet skill management"
+    _need_cmd jq
     return 1
   fi
 
@@ -1904,7 +1913,7 @@ _fleet_skill_disable() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for fleet skill management"
+    _need_cmd jq
     return 1
   fi
 
@@ -1933,7 +1942,7 @@ _fleet_skill_configure() {
   fi
 
   if ! has_cmd jq; then
-    err "jq required for fleet skill configuration"
+    _need_cmd jq
     return 1
   fi
 
@@ -2072,7 +2081,7 @@ _fleet_cmd_rollback() {
         return 0
         ;;
       --*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)
@@ -2100,6 +2109,10 @@ _fleet_cmd_rollback() {
         machines[${#machines[@]}]="$m"
       done <<< "$group_members"
     else
+      if ! _in_list "$target" "$(fleet_machines 2>/dev/null)"; then
+        _unknown_server "$target" "server or group"
+        return 1
+      fi
       machines[0]="$target"
     fi
   else
@@ -2423,7 +2436,7 @@ _fleet_cmd_revoke_key() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --label) label="$2"; shift 2 ;;
-      -*) err "Unknown flag: $1"; return 1 ;;
+      -*) _unknown_flag "$1" fleet; return 1 ;;
       *) machine="$1"; shift ;;
     esac
   done
@@ -2483,7 +2496,7 @@ _fleet_cmd_edit() {
         echo "  --port <port>       Change SSH port"
         return 0
         ;;
-      -*) err "Unknown flag: $1"; return 1 ;;
+      -*) _unknown_flag "$1" fleet; return 1 ;;
       *) machine="$1"; shift ;;
     esac
   done
@@ -2499,7 +2512,7 @@ _fleet_cmd_edit() {
   fi
 
   if ! _fleet_load_machine "$machine" 2>/dev/null; then
-    err "Machine '${machine}' not found"
+    _unknown_server "$machine"
     return 1
   fi
 

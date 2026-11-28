@@ -25,9 +25,7 @@ _rollout_known_svc() {
   if [[ "$2" == "true" ]]; then
     _json_error "unknown_service" "Unknown service: ${svc}"
   else
-    err "Unknown service: ${svc}"
-    # shellcheck disable=SC2046
-    _suggest_print "$svc" $(config_services) || true
+    _unknown_service "$svc"
   fi
   return 1
 }
@@ -66,9 +64,7 @@ cmd_rollout() {
       return 0
       ;;
     *)
-      err "Unknown rollout command: ${sub}"
-      _suggest_print "$sub" status || true
-      echo "Run 'muster rollout --help' for usage."
+      _unknown_command rollout "$sub" status
       return 1
       ;;
   esac
@@ -85,8 +81,7 @@ _rollout_cmd_status() {
       --interval=*) interval="${1#--interval=}"; shift ;;
       --help|-h) cmd_rollout --help; return 0 ;;
       -*)
-        err "Unknown flag: $1"
-        _suggest_print "$1" --json --watch --interval --help || true
+        _unknown_flag "$1" rollout
         return 1
         ;;
       *) targets[${#targets[@]}]="$1"; shift ;;
@@ -190,8 +185,7 @@ _rollout_action_setup() {
         return 2
         ;;
       -*)
-        err "Unknown flag: $1"
-        _suggest_print "$1" --to --full --yes --json --help || true
+        _unknown_flag "$1" "$action"
         return 1
         ;;
       *)

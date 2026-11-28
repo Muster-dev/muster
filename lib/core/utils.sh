@@ -9,6 +9,49 @@ fi
 
 # Terminal size (updated on SIGWINCH)
 TERM_COLS=80
+
+# One install line for a tool muster uses (echo). Args: tool
+_install_hint() {
+  local os
+  os=$(uname -s 2>/dev/null)
+  case "$1" in
+    jq|qrencode|sshpass|just|shellcheck|git|curl)
+      if [[ "$os" == "Darwin" ]]; then printf 'brew install %s' "$1"
+      elif command -v apt-get >/dev/null 2>&1; then printf 'sudo apt-get install -y %s' "$1"
+      elif command -v dnf >/dev/null 2>&1; then printf 'sudo dnf install -y %s' "$1"
+      elif command -v apk >/dev/null 2>&1; then printf 'sudo apk add %s' "$1"
+      else printf 'install %s with your package manager' "$1"
+      fi
+      ;;
+    kubectl)
+      if [[ "$os" == "Darwin" ]]; then printf 'brew install kubectl'
+      else printf 'https://kubernetes.io/docs/tasks/tools/'
+      fi
+      ;;
+    docker) printf 'https://docs.docker.com/get-docker/' ;;
+    muster-tunnel) printf 'curl -fsSL https://getmuster.dev/fleet-cloud/install.sh | bash -s -- --tunnel' ;;
+    muster-agent) printf 'muster cloud connect   (installs it)' ;;
+    muster-crypt) printf 'muster addon add fleet-cloud   (or set MUSTER_CRYPT_BIN)' ;;
+    *) printf 'install %s and make sure it is on PATH' "$1" ;;
+  esac
+}
+
+# Require a tool: prints "✗ <tool> is not installed (<why>)" + "Try: <install>".
+# Args: tool [why]   Returns 1 when missing.
+_need_cmd() {
+  command -v "$1" >/dev/null 2>&1 && return 0
+  err "$1 is not installed${2:+ (${2})}"
+  printf '    %bInstall:%b %s\n' "$DIM" "$RESET" "$(_install_hint "$1")"
+  return 1
+}
+
+# Is a word one of the lines of a list? No pipe, so it's safe under
+# pipefail (`producer | grep -q` can SIGPIPE the producer and "fail").
+# Args: word newline-separated-list
+_in_list() {
+  local nl=$'\n'
+  [[ -n "$1" && "${nl}${2}${nl}" == *"${nl}${1}${nl}"* ]]
+}
 # shellcheck disable=SC2034
 TERM_ROWS=24
 
@@ -891,15 +934,15 @@ _deploy_lock_show_tui() {
   local duration
   duration=$(_deploy_lock_duration "$lock_started")
   echo ""
-  printf '%b  %b*%b User:      %s\n' "" "${ACCENT}" "${RESET}" "$lock_user"
-  printf '%b  %b*%b PID:       %s\n' "" "${ACCENT}" "${RESET}" "$lock_pid"
-  printf '%b  %b*%b Started:   %s\n' "" "${ACCENT}" "${RESET}" "$lock_started"
-  printf '%b  %b*%b Duration:  %s\n' "" "${ACCENT}" "${RESET}" "$duration"
+  printf '%b  %b•%b User:      %s\n' "" "${ACCENT}" "${RESET}" "$lock_user"
+  printf '%b  %b•%b PID:       %s\n' "" "${ACCENT}" "${RESET}" "$lock_pid"
+  printf '%b  %b•%b Started:   %s\n' "" "${ACCENT}" "${RESET}" "$lock_started"
+  printf '%b  %b•%b Duration:  %s\n' "" "${ACCENT}" "${RESET}" "$duration"
   if [[ -n "$lock_services" ]]; then
-    printf '%b  %b*%b Services:  %s\n' "" "${ACCENT}" "${RESET}" "$lock_services"
+    printf '%b  %b•%b Services:  %s\n' "" "${ACCENT}" "${RESET}" "$lock_services"
   fi
   if [[ "$lock_terminal" != "unknown" && -n "$lock_terminal" ]]; then
-    printf '%b  %b*%b Terminal:  %s\n' "" "${ACCENT}" "${RESET}" "$lock_terminal"
+    printf '%b  %b•%b Terminal:  %s\n' "" "${ACCENT}" "${RESET}" "$lock_terminal"
   fi
 
   # Separator
@@ -1121,12 +1164,12 @@ _service_lock_acquire() {
         duration=$(_deploy_lock_duration "$_SLOCK_STARTED")
         printf '\n'
         printf '%b  %b!%b Service %b%s%b is locked\n' "" "${YELLOW}" "${RESET}" "${BOLD}" "$service" "${RESET}"
-        printf '%b  %b*%b User:    %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_USER"
-        printf '%b  %b*%b Source:  %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_SOURCE"
-        printf '%b  %b*%b Host:    %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_HOST"
-        printf '%b  %b*%b Started: %s (%s ago)\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_STARTED" "$duration"
+        printf '%b  %b•%b User:    %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_USER"
+        printf '%b  %b•%b Source:  %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_SOURCE"
+        printf '%b  %b•%b Host:    %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_HOST"
+        printf '%b  %b•%b Started: %s (%s ago)\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_STARTED" "$duration"
         if [[ "$_SLOCK_SOURCE" == "local" ]]; then
-          printf '%b  %b*%b PID:     %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_PID"
+          printf '%b  %b•%b PID:     %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_PID"
         fi
         printf '\n'
 
