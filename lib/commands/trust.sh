@@ -342,7 +342,7 @@ _trust_cmd_help() {
   echo "  revoke <# or fp>     Revoke a trusted deployer"
   echo "  identity              Show this machine's fingerprint"
   echo ""
-  echo "When another machine runs 'muster group add' targeting this host,"
+  echo "When another computer runs 'muster group add' targeting this server,"
   echo "a trust request is created. Accept it to allow deploys."
   echo ""
   echo "Examples:"

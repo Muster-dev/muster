@@ -10,18 +10,26 @@ source "$MUSTER_ROOT/lib/core/env_store.sh"
 
 _flag_usage() {
   cat <<'EOF'
-Usage: muster flag <command> [options]
+Usage: muster flag <command> [flags]
 
-  list [--env E] [--json]                  flags, values and env var names
-  get NAME [--env E] [--json]              current value
-  set NAME VALUE [--env E] [--local] [--type bool|string|number|json] [-m MSG] [--json]
-                                           (put -- before NAME VALUE when VALUE starts with -)
-  toggle NAME [--env E] [--local]          flip a bool flag
-  unset NAME [--env E]                     remove a flag from an env
-  reset [NAME] --local                     drop your local overrides
+Feature flags per environment (flagd JSON in .muster/env/).
+
+Commands:
+  list      Flags, values and env var names [--env E] [--json]
+  get       Current value of NAME [--env E] [--json]
+  set       Set NAME VALUE [--env E] [--local] [-m MSG] [--json]
+            [--type bool|string|number|json]; put -- before NAME VALUE
+            when VALUE starts with -
+  toggle    Flip a bool flag NAME [--env E] [--local]
+  unset     Remove NAME from an env [--env E]
+  reset     Drop your local overrides [NAME] --local
 
 VALUE: on/off/true/false for bool flags, a variant name, or any value.
-Flags reach your app as MUSTER_FLAG_<NAME> and via MUSTER_FLAGS_FILE (flagd JSON).
+Your app reads MUSTER_FLAG_<NAME>, or MUSTER_FLAGS_FILE (flagd JSON).
+
+Examples:
+  muster flag set new_checkout on --env staging
+  muster flag toggle new_checkout --local
 EOF
 }
 

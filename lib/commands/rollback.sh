@@ -20,7 +20,8 @@ cmd_rollback() {
       --help|-h)
         echo "Usage: muster rollback [--yes] [--json] [service]"
         echo ""
-        echo "Rollback a service to its previous state. Without a service name, pick interactively."
+        echo "Roll a service back to its previous deploy. Without a service name, pick"
+        echo "one interactively."
         echo ""
         echo "Flags:"
         echo "  --yes    Approve changed/unapproved hooks without review (CI; same as"

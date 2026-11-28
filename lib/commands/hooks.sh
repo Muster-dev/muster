@@ -34,7 +34,7 @@ cmd_hooks() {
         echo ""
         echo "Commands:"
         echo "  verify [service]          Check hooks against integrity manifest"
-        echo "  approve [service] [--yes] Approve hooks on this machine (prompts on TTY; --yes for CI)"
+        echo "  approve [service] [--yes] Approve hooks on this machine (--yes: no prompt)"
         echo "  approve --yes [service...] --json"
         echo "                            Approve without a prompt, JSON result (frontends)"
         echo "  status [--json]           Approval state of every hook, muster.json and .env"

@@ -83,8 +83,8 @@ _ask_help() {
   echo ""
   echo "Ask the Muster Assistant about this project: why a deploy failed, what a"
   echo "log means, how to fix a hook. It can read status, logs, history and hooks"
-  echo "on this machine, and propose actions (deploy, rollback, restart, promote/abort, hook"
-  echo "edits) that only run after you approve them."
+  echo "on this machine, and propose actions (deploy, rollback, restart,"
+  echo "promote/abort, hook edits) that only run after you approve them."
   echo ""
   echo "With --server it asks about a fleet server instead, from any directory:"
   echo "status, logs, history and hook approvals are read on that server (cloud"
@@ -1202,7 +1202,7 @@ _ask_run_tool() {
 
   if [[ "$_ASK_JSON" != "true" && "$kind" == "action" ]]; then
     if [[ "$is_error" == "true" ]]; then
-      printf '  %bx%b %s failed\n' "$RED" "$RESET" "$summary"
+      printf '  %b✗%b %s failed\n' "$RED" "$RESET" "$summary"
       printf '%s\n' "$content" | tail -5 | while IFS= read -r l; do printf '    %b%s%b\n' "$DIM" "$l" "$RESET"; done
     else
       printf '  %b*%b Done\n' "$GREEN" "$RESET"

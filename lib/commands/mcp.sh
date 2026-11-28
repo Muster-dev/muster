@@ -10,14 +10,19 @@ _mcp_cmd_usage() {
   echo "Usage: muster mcp <command>"
   echo ""
   echo "Commands:"
-  echo "  install <client>   Print the MCP config for a client (claude, claude-desktop, cursor, vscode)"
-  echo "      --allow-actions  Enable deploy/rollback/restart/promote/abort/flag tools (default: read-only)"
-  echo "      --project DIR    Project the server attaches to (default: this project)"
-  echo "      --write          Merge it into the client's config file (shows the diff first)"
+  echo "  install <client>   MCP config for claude, claude-desktop, cursor or vscode"
+  echo "      --allow-actions  Allow deploy/rollback/restart/promote/abort/flag tools"
+  echo "                       (default: read-only)"
+  echo "      --project DIR    Project the server attaches to (default: this one)"
+  echo "      --write          Merge it into the client's config (shows the diff)"
   echo "      --yes            Write without asking (needed without a TTY)"
   echo "  doctor [--json]    Start the server, check the handshake and list its tools"
   echo "  serve [flags]      Run the MCP server on stdio (same as muster-mcp)"
   echo "  tools              List the tools the server exposes"
+  echo ""
+  echo "Examples:"
+  echo "  muster mcp install claude --write"
+  echo "  muster mcp doctor"
   echo ""
   echo "Docs: docs/mcp.md"
 }
@@ -324,7 +329,7 @@ _mcp_cmd_doctor() {
       case "$s" in
         pass) printf '  %b✓%b %s %b%s%b\n' "$GREEN" "$RESET" "$n" "$DIM" "$d" "$RESET" ;;
         warn) printf '  %b!%b %s %b%s%b\n' "$YELLOW" "$RESET" "$n" "$DIM" "$d" "$RESET" ;;
-        *) printf '  %bx%b %s %b%s%b\n' "$RED" "$RESET" "$n" "$DIM" "$d" "$RESET" ;;
+        *) printf '  %b✗%b %s %b%s%b\n' "$RED" "$RESET" "$n" "$DIM" "$d" "$RESET" ;;
       esac
     done
     echo ""
