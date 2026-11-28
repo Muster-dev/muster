@@ -285,19 +285,22 @@ _test_eq "completion of service names" "api" "$(_resp "$out" 8 | jq -r '.result.
 
 # ── Cancellation ──
 echo "  cancellation"
-printf '#!/usr/bin/env bash\necho "slow start"\nsleep 8\ntouch "%s/slow-finished"\necho done\n' "$TMP" > "$TMP/p/.muster/hooks/web/deploy.sh"
+# The hook marks when it starts, so the cancel is sent only once it's
+# really running (slow CI runners can take several seconds to get there).
+printf '#!/usr/bin/env bash\ntouch "%s/slow-started"\necho "slow start"\nsleep 30\ntouch "%s/slow-finished"\necho done\n' "$TMP" "$TMP" > "$TMP/p/.muster/hooks/web/deploy.sh"
 _mcp "${A[@]}" -- "$INIT" "$(_call 1 hooks_approve '{"services":["web"]}')" >/dev/null
 start=$(date +%s)
 out=$( {
   printf '%s\n' "$INIT" "$(_call 5 deploy '{"services":["web"],"dry_run":false}')"
-  sleep 2
+  for _ in $(seq 1 100); do [[ -f "$TMP/slow-started" ]] && break; sleep 0.2; done
+  sleep 1
   printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5,"reason":"user"}}' '{"jsonrpc":"2.0","id":6,"method":"ping"}'
 } | "$MCP" "${A[@]}" 2>>"$TMP/stderr.log")
 elapsed=$(( $(date +%s) - start ))
 _test_eq "cancelled request gets no response" "" "$(_resp "$out" 5)"
 _test_eq "server keeps answering" "{}" "$(_resp "$out" 6 | jq -c .result)"
-_test "returns well before the hook would finish" bash -c '(( $1 < 8 ))' _ "$elapsed"
-sleep 7
+_test "returns well before the hook would finish" bash -c '(( $1 < 28 ))' _ "$elapsed"
+for _ in $(seq 1 10); do [[ -f "$TMP/slow-finished" ]] && break; sleep 1; done
 _test "hook process tree was killed" bash -c '[[ ! -f "$1/slow-finished" ]]' _ "$TMP"
 _test "deploy lock released" bash -c '[[ ! -e "$1/p/.muster/deploy.lock" ]]' _ "$TMP"
 
