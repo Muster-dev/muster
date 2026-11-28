@@ -134,28 +134,32 @@ if [[ -f "$MUSTER_ROOT/.muster.manifest" && "${MUSTER_NO_VERIFY}" != "true" ]]; 
 
   # Step 4: Handle failure — warn + show tampered files + offer repair
   if [[ "$_integrity_fail" == "true" ]]; then
+    _m_r="" _m_y="" _m_g="" _m_d="" _m_0=""
+    if [[ -t 2 && -z "${NO_COLOR:-}" ]]; then
+      _m_r=$'\033[31m' _m_y=$'\033[33m' _m_g=$'\033[32m' _m_d=$'\033[2m' _m_0=$'\033[0m'
+    fi
     if [[ -n "$_m_anim_pid" ]]; then
       kill "$_m_anim_pid" 2>/dev/null; wait "$_m_anim_pid" 2>/dev/null
       printf '\r\033[K' >&2
     fi
     _m_anim_pid=""
-    printf '\033[31m  ✗ App integrity check failed — files may have been tampered with\033[0m\n' >&2
+    printf '%s  ✗ App integrity check failed — files may have been tampered with%s\n' "$_m_r" "$_m_0" >&2
     # Show tampered files
     if [[ -n "$_m_tampered_files" ]]; then
       IFS='|'
       for _m_tf in $_m_tampered_files; do
-        printf '\033[31m    ✗ %s\033[0m\n' "$_m_tf" >&2
+        printf '%s    ✗ %s%s\n' "$_m_r" "$_m_tf" "$_m_0" >&2
       done
       unset IFS
     fi
-    printf '\033[2m  --no-verify to skip\033[0m\n\n' >&2
+    printf '%s    Skip once: muster --no-verify …   Check: muster verify%s\n\n' "$_m_d" "$_m_0" >&2
     if [[ -t 0 && -d "$MUSTER_ROOT/.git" ]]; then
       printf '  Repair from git and regenerate manifest? [Y/n] '
       IFS= read -rsn1 _repair || true
       printf '\n'
       case "$_repair" in
         n|N)
-          printf '\033[33m  ⚠ Continuing with unverified files\033[0m\n\n' >&2
+          printf '%s  ! Continuing with unverified files%s\n\n' "$_m_y" "$_m_0" >&2
           ;;
         *)
           if (cd "$MUSTER_ROOT" && git checkout -- . 2>/dev/null); then
@@ -166,11 +170,11 @@ if [[ -f "$MUSTER_ROOT/.muster.manifest" && "${MUSTER_NO_VERIFY}" != "true" ]]; 
               source "$MUSTER_ROOT/lib/core/payload_sign.sh"
               _app_manifest_sign 2>/dev/null
             fi
-            printf '\033[32m  ✓ Files restored and manifest regenerated\033[0m\n\n'
+            printf '%s  ✓ Files restored and manifest regenerated%s\n\n' "$_m_g" "$_m_0"
             exec "$MUSTER_ROOT/bin/muster" "$@"
           else
-            printf '\033[31m  ✗ Git repair failed\033[0m\n' >&2
-            printf '\033[2m  Try: cd %s && git checkout -- .\033[0m\n\n' "$MUSTER_ROOT" >&2
+            printf '%s  ✗ Git repair failed%s\n' "$_m_r" "$_m_0" >&2
+            printf '%s    Try: cd %s && git checkout -- .%s\n\n' "$_m_d" "$MUSTER_ROOT" "$_m_0" >&2
           fi
           ;;
       esac
@@ -181,7 +185,7 @@ if [[ -f "$MUSTER_ROOT/.muster.manifest" && "${MUSTER_NO_VERIFY}" != "true" ]]; 
     kill "$_m_anim_pid" 2>/dev/null; wait "$_m_anim_pid" 2>/dev/null
     printf '\r\033[K' >&2
   fi
-  unset _integrity_fail _m_sig_file _m_pubkey _m_tmp_sig _m_manifest _m_lib _m_file _m_expected _m_actual _repair _m_msgs _m_msg_idx _m_loading_msg _m_anim_pid
+  unset _m_r _m_y _m_g _m_d _m_0 _integrity_fail _m_sig_file _m_pubkey _m_tmp_sig _m_manifest _m_lib _m_file _m_expected _m_actual _repair _m_msgs _m_msg_idx _m_loading_msg _m_anim_pid
 fi
 
 # ── Fast path: no lib loading needed ──
