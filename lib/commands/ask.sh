@@ -1369,11 +1369,15 @@ _ask_remote_setup() {
   fi
   if ! fleet_load_config; then
     _ask_fail "no_fleet" "No fleet configured on this computer, so there is no server '${name}'."
-    [[ "$_ASK_JSON" == "true" ]] || printf '  %bAdd it with: muster fleet add %s user@host --mode muster%b\n' "$DIM" "$name" "$RESET"
+    [[ "$_ASK_JSON" == "true" ]] || try_hint "muster fleet add ${name} user@host --mode muster"
     return 1
   fi
   if ! _fleet_machine_exists "$name" || ! _fleet_load_machine "$name"; then
-    _ask_fail "unknown_server" "No server named '${name}' in the fleet (see: muster fleet list)"
+    if [[ "$_ASK_JSON" == "true" ]]; then
+      _ask_fail "unknown_server" "No server named '${name}' in the fleet (see: muster fleet list)"
+    else
+      _unknown_server "$name"
+    fi
     return 1
   fi
   _ASK_SERVER_TRANSPORT="${_FM_TRANSPORT:-ssh}"
@@ -1505,8 +1509,7 @@ cmd_ask() {
         break
         ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster ask --help' for usage."
+        _unknown_flag "$1" ask
         return 1
         ;;
       *) question="${question:+$question }$1" ;;

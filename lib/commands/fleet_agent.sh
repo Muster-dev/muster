@@ -41,7 +41,7 @@ _fleet_cmd_install_agent() {
         return 0
         ;;
       --*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)

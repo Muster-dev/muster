@@ -53,9 +53,7 @@ cmd_explain() {
         done
         return 0 ;;
       -*)
-        err "Unknown flag: $1"
-        _suggest_print "$1" --last --log --json --fix --yes --exit-code --rules --help
-        echo "Run 'muster explain --help' for usage."
+        _unknown_flag "$1" explain
         return 1 ;;
       *)
         [[ -n "$target" ]] && { err "Explain one service at a time (got '$target' and '$1')"; return 1; }
@@ -90,10 +88,7 @@ cmd_explain() {
         local known
         known=$(config_services)
         if ! printf '%s\n' "$known" | grep -qxF -- "$target"; then
-          err "Unknown service: ${target}"
-          # shellcheck disable=SC2086
-          _suggest_print "$target" $known || \
-            printf '  %bServices in this project:%b %s\n' "$DIM" "$RESET" "$(printf '%s' "$known" | tr '\n' ' ')"
+          _unknown_service "$target"
           return 1
         fi
         svc="$target"

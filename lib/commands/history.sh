@@ -30,8 +30,6 @@ _history_log_event() {
 
 # ── History display ──
 cmd_history() {
-  load_config
-
   local show_all=false
   local filter=""
   local _json_mode=false
@@ -58,8 +56,7 @@ cmd_history() {
       --all|-a) show_all=true; shift ;;
       --json) _json_mode=true; shift ;;
       --*)
-        err "Unknown flag: $1"
-        echo "Run 'muster history --help' for usage."
+        _unknown_flag "$1" history
         return 1
         ;;
       *)
@@ -73,6 +70,12 @@ cmd_history() {
   if [[ "$_json_mode" == "true" ]]; then
     source "$MUSTER_ROOT/lib/core/auth.sh"
     _json_auth_gate "read" || return 1
+  fi
+
+  load_config
+  if [[ -n "$filter" && "$_json_mode" != "true" ]] && ! config_services | grep -qxF -- "$filter"; then
+    _unknown_service "$filter"
+    return 1
   fi
 
   local project_dir

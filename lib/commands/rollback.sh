@@ -34,8 +34,7 @@ cmd_rollback() {
       --yes) _approve_hooks=true; shift ;;
       --json) _json_mode=true; shift ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster rollback --help' for usage."
+        _unknown_flag "$1" rollback
         return 1
         ;;
       *)

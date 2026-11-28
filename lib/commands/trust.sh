@@ -22,8 +22,7 @@ cmd_trust() {
       fi
       ;;
     *)
-      err "Unknown trust command: $1"
-      echo "Run 'muster trust --help' for usage."
+      _unknown_command trust "$1" requests accept reject trusted revoke identity
       return 1
       ;;
   esac

@@ -19,8 +19,7 @@ cmd_cleanup() {
       ;;
     --yes|-y) _yes=true ;;
     --*)
-      err "Unknown flag: $1"
-      echo "Run 'muster cleanup --help' for usage."
+      _unknown_flag "$1" cleanup
       return 1
       ;;
   esac

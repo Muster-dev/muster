@@ -174,8 +174,7 @@ cmd_dev() {
       return 0
       ;;
     --*)
-      err "Unknown flag: $1"
-      echo "Run 'muster dev --help' for usage."
+      _unknown_flag "$1" dev
       return 1
       ;;
   esac

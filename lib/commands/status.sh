@@ -124,8 +124,7 @@ cmd_status() {
         ;;
       --json) _json_mode=true; shift ;;
       *)
-        err "Unknown flag: $1"
-        echo "Run 'muster status --help' for usage."
+        _unknown_flag "$1" status
         return 1
         ;;
     esac

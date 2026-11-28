@@ -16,7 +16,7 @@ cmd_verify() {
         return 0
         ;;
       *)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" verify
         return 1
         ;;
     esac

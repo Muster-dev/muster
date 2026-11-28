@@ -2,6 +2,23 @@
 # muster/lib/commands/diff.sh — Show what changed since last deploy
 
 cmd_diff() {
+  case "${1:-}" in
+    --help|-h)
+      echo "Usage: muster diff [service]"
+      echo ""
+      echo "Show the commits and changed files since each service's last deploy."
+      echo ""
+      echo "Examples:"
+      echo "  muster diff         Every service"
+      echo "  muster diff api     Just api"
+      return 0
+      ;;
+    -*)
+      _unknown_flag "$1" diff
+      return 1
+      ;;
+  esac
+
   load_config
 
   local project_dir
@@ -14,6 +31,10 @@ cmd_diff() {
   fi
 
   local target="${1:-all}"
+  if [[ "$target" != "all" ]] && ! config_services | grep -qxF -- "$target"; then
+    _unknown_service "$target"
+    return 1
+  fi
   local current_sha
   current_sha=$(_git_current_sha)
 

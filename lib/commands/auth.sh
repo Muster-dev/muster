@@ -29,7 +29,7 @@ cmd_auth() {
             return 0
             ;;
           --*)
-            err "Unknown flag: $1"
+            _unknown_flag "$1" auth
             return 1
             ;;
           *)
@@ -109,8 +109,7 @@ cmd_auth() {
       ;;
 
     *)
-      err "Unknown auth command: $1"
-      echo "Run 'muster auth --help' for usage."
+      _unknown_command auth "$1" create list revoke verify
       return 1
       ;;
   esac

@@ -94,8 +94,7 @@ cmd_cloud() {
     connect) _cloud_connect "$@" ;;
     -h | --help | help) _cloud_help ;;
     *)
-      err "Unknown cloud command: ${sub}"
-      _cloud_help
+      _unknown_command cloud "$sub" login logout status connect
       return 1
       ;;
   esac
@@ -139,7 +138,7 @@ _cloud_login() {
         shift
         ;;
       *)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" cloud
         return 1
         ;;
     esac
@@ -455,8 +454,7 @@ _cloud_connect() {
         return 0
         ;;
       *)
-        err "Unknown flag: $1"
-        echo "Run 'muster cloud connect --help' for usage."
+        _unknown_flag "$1" cloud
         return 1
         ;;
     esac

@@ -27,8 +27,7 @@ cmd_logs() {
       --no-follow) _lg_follow=false; shift ;;
       --json) _lg_json=true; shift ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster logs --help' for usage."
+        _unknown_flag "$1" logs
         return 1
         ;;
       *) _lg_target="$1"; shift ;;
@@ -51,6 +50,16 @@ cmd_logs() {
   local target="${1:-}"
   local project_dir
   project_dir="$(dirname "$CONFIG_FILE")"
+
+  if [[ -n "$target" ]] && ! config_services | grep -qxF -- "$target"; then
+    _unknown_service "$target"
+    return 1
+  fi
+  if [[ -z "$target" && ! -t 0 ]]; then
+    err "Which service? muster logs needs a service name without a terminal"
+    try_hint "muster logs <service>   (services: $(config_services | tr '\n' ' ' | sed 's/ $//'))"
+    return 1
+  fi
 
   # If no target, let user pick
   if [[ -z "$target" ]]; then

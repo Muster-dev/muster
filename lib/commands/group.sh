@@ -173,8 +173,7 @@ cmd_group() {
       fi
       ;;
     *)
-      err "Unknown group command: $1"
-      echo "Run 'muster group --help' for usage."
+      _unknown_command group "$1" list create delete add remove rename edit reorder deploy status
       return 1
       ;;
   esac
@@ -336,7 +335,7 @@ _group_cmd_create() {
     case "$1" in
       --name|-n) display="$2"; shift 2 ;;
       --help|-h) echo "Usage: muster group create <name> [--name \"Display Name\"]"; return 0 ;;
-      --*)       err "Unknown flag: $1"; return 1 ;;
+      --*)       _unknown_flag "$1" group; return 1 ;;
       *)         [[ -z "$name" ]] && name="$1"; shift ;;
     esac
   done
@@ -423,7 +422,7 @@ _group_cmd_add() {
         echo "  --auth-mode MODE   Password mode: save, session, always"
         return 0
         ;;
-      --*) err "Unknown flag: $1"; return 1 ;;
+      --*) _unknown_flag "$1" group; return 1 ;;
       *)   target="$1"; shift ;;
     esac
   done
@@ -882,7 +881,7 @@ _group_cmd_edit_cli() {
         echo "$_edit_usage"
         return 0
         ;;
-      *) err "Unknown flag: $1"; return 1 ;;
+      *) _unknown_flag "$1" group; return 1 ;;
     esac
   done
 
@@ -979,7 +978,7 @@ _group_cmd_deploy() {
         echo "Usage: muster group deploy <group> [--dry-run]"
         return 0
         ;;
-      --*) err "Unknown flag: $1"; return 1 ;;
+      --*) _unknown_flag "$1" group; return 1 ;;
       *)
         [[ -z "$group_name" ]] && group_name="$1"
         shift
@@ -2663,7 +2662,7 @@ _group_cmd_status() {
         echo "Usage: muster group status <group> [--json]"
         return 0
         ;;
-      --*) err "Unknown flag: $1"; return 1 ;;
+      --*) _unknown_flag "$1" group; return 1 ;;
       *)
         [[ -z "$group_name" ]] && group_name="$1"
         shift

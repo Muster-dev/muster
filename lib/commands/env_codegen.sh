@@ -700,7 +700,7 @@ _env_cmd_codegen() {
       --lang) lang="${2:-}"; shift 2 ;;
       --lang=*) lang="${1#*=}"; shift ;;
       --check) check=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) lang="$1"; shift ;;
     esac
   done

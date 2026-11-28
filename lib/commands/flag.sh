@@ -37,8 +37,7 @@ cmd_flag() {
     reset) _flag_cmd_reset "$@" ;;
     "" | help | --help | -h) _flag_usage ;;
     *)
-      err "Unknown flag command: $sub"
-      printf '  Run: muster flag help\n'
+      _unknown_command flag "$sub" list get set toggle unset reset
       return 1
       ;;
   esac
@@ -82,7 +81,7 @@ _flag_cmd_list() {
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
       --json) json=true; shift ;;
-      *) err "Unknown option: $1"; return 1 ;;
+      *) _unknown_flag "$1" flag; return 1 ;;
     esac
   done
   _flag_root || return 1
@@ -113,7 +112,7 @@ _flag_cmd_get() {
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
       --json) json=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *) name="$1"; shift ;;
     esac
   done
@@ -203,7 +202,7 @@ _flag_set_impl() {
           shift
         done
         ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *)
         if [[ -z "$name" ]]; then name="$1"; else value="$1"; have_value=true; fi
         shift
@@ -261,7 +260,7 @@ _flag_cmd_toggle() {
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
       --local) local_only=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *) name="$1"; shift ;;
     esac
   done
@@ -289,7 +288,7 @@ _flag_cmd_unset() {
     case "$1" in
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *) name="$1"; shift ;;
     esac
   done
@@ -312,7 +311,7 @@ _flag_cmd_reset() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --local) local_only=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" flag; return 1 ;;
       *) name="$1"; shift ;;
     esac
   done

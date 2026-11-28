@@ -1319,11 +1319,7 @@ cmd_setup() {
         return 0
         ;;
       *)
-        err "Unknown flag: $1"
-        source "$MUSTER_ROOT/lib/core/suggest.sh"
-        _suggest_print "$1" --path --scan --stack --services --order --health --creds \
-          --remote --git-pull --strategy --name --namespace --force --update --help || true
-        echo "Run 'muster setup --help' for usage."
+        _unknown_flag "$1" setup
         return 1
         ;;
     esac

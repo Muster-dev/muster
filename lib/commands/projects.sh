@@ -27,8 +27,7 @@ cmd_projects() {
       --prune) _prune=true; shift ;;
       --remove) _remove_path="${2:-}"; shift; shift 2>/dev/null || true ;;
       --*)
-        err "Unknown flag: $1"
-        echo "Run 'muster projects --help' for usage."
+        _unknown_flag "$1" projects
         return 1
         ;;
       *)

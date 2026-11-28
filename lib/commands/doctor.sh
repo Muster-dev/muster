@@ -34,8 +34,7 @@ cmd_doctor() {
       --yes|-y) _fix_yes=true; shift ;;
       --json) _json_mode=true; shift ;;
       *)
-        err "Unknown flag: $1"
-        echo "Run 'muster doctor --help' for usage."
+        _unknown_flag "$1" doctor
         return 1
         ;;
     esac

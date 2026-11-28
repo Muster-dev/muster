@@ -40,7 +40,7 @@ _fleet_cmd_deploy() {
         return 0
         ;;
       --*)
-        err "Unknown flag: $1"
+        _unknown_flag "$1" fleet
         return 1
         ;;
       *)
@@ -77,7 +77,7 @@ _fleet_cmd_deploy() {
     else
       # Single machine
       if ! _fleet_load_machine "$target" 2>/dev/null; then
-        err "Unknown server or group: ${target}"
+        _unknown_server "$target" "server or group"
         return 1
       fi
       machines[0]="$target"

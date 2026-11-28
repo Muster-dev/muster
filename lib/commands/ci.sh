@@ -53,10 +53,7 @@ cmd_ci() {
     run) _ci_cmd_run "$@" ;;
     ""|-h|--help|help) _ci_usage ;;
     *)
-      err "Unknown ci command: ${sub}"
-      source "$MUSTER_ROOT/lib/core/suggest.sh"
-      _suggest_print "$sub" init env run || true
-      echo "Run 'muster ci --help' for usage."
+      _unknown_command ci "$sub" init env run
       return 1
       ;;
   esac
@@ -183,7 +180,7 @@ _ci_cmd_env() {
     case "$1" in
       --json) json=true; shift ;;
       -h|--help) echo "Usage: muster ci env [--json]"; return 0 ;;
-      *) err "Unknown flag: $1"; return 1 ;;
+      *) _unknown_flag "$1" ci; return 1 ;;
     esac
   done
   _ci_require_project || return 1
@@ -614,7 +611,7 @@ _ci_cmd_run() {
       --output) output_file="${2:-}"; shift 2 ;;
       --args) extra="${2:-}"; shift 2 ;;
       -h|--help) _ci_usage; return 0 ;;
-      -*) err "Unknown flag: $1"; return 1 ;;
+      -*) _unknown_flag "$1" ci; return 1 ;;
       *) if [[ -z "$command" ]]; then command="$1"; else pos[${#pos[@]}]="$1"; fi; shift ;;
     esac
   done

@@ -635,9 +635,7 @@ _deploy_main() {
       --strategy=*) _strategy_override="${1#--strategy=}"; shift ;;
       --version=*) _version_flag="${1#--version=}"; shift ;;
       -*)
-        err "Unknown flag: $1"
-        _suggest_print "$1" --dry-run --force --json --yes --no-preflight --strategy --version --no-wait --stop-on-failure --from --help || true
-        echo "Run 'muster deploy --help' for usage."
+        _unknown_flag "$1" deploy
         return 1
         ;;
       *) _targets[${#_targets[@]}]="$1"; shift ;;
@@ -677,10 +675,7 @@ _deploy_main() {
     _known_early=" $(config_services | tr '\n' ' ') "
     for _te in "$@"; do
       if [[ "$_known_early" != *" ${_te} "* ]]; then
-        err "Unknown service: ${_te}"
-        # shellcheck disable=SC2046
-        _suggest_print "$_te" $(config_services) || true
-        printf '  %bServices in this project:%b %s\n' "$DIM" "$RESET" "$(config_services | tr '\n' ' ')"
+        _unknown_service "$_te"
         _unload_env_file
         return 1
       fi
@@ -824,8 +819,7 @@ _deploy_main() {
     _known=" $(config_services | tr '\n' ' ') "
     for _t in "$@"; do
       if [[ "$_known" != *" ${_t} "* ]]; then
-        err "Unknown service: ${_t}"
-        printf '  %bServices in this project:%b %s\n' "$DIM" "$RESET" "$(config_services | tr '\n' ' ')"
+        _unknown_service "$_t"
         _unload_env_file
         return 1
       fi

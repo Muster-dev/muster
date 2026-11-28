@@ -30,8 +30,7 @@ cmd_mcp() {
     tools) shift; _mcp_cmd_tools "$@" ;;
     -h | --help | help | "") _mcp_cmd_usage ;;
     *)
-      err "Unknown mcp command: $1"
-      _mcp_cmd_usage
+      _unknown_command mcp "$1" install doctor serve tools
       return 1
       ;;
   esac
@@ -78,7 +77,7 @@ _mcp_cmd_install() {
         [[ "${2:-}" =~ ^[A-Za-z0-9_-]+$ ]] || { err "--name must be letters, digits, - or _"; return 1; }
         name="$2"; shift 2 ;;
       -h | --help) _mcp_cmd_usage; return 0 ;;
-      -*) err "Unknown flag: $1"; return 1 ;;
+      -*) _unknown_flag "$1" mcp; return 1 ;;
       *)
         [[ -n "$client" ]] && { err "One client at a time"; return 1; }
         client="$1"; shift ;;
@@ -230,7 +229,7 @@ _mcp_cmd_doctor() {
       --json) json=true; shift ;;
       --project | -p) project="${2:-}"; shift 2 ;;
       -h | --help) _mcp_cmd_usage; return 0 ;;
-      *) err "Unknown flag: $1"; return 1 ;;
+      *) _unknown_flag "$1" mcp; return 1 ;;
     esac
   done
   local checks="" failures=0

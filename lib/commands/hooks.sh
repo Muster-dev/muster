@@ -56,8 +56,7 @@ cmd_hooks() {
         ;;
       --json) _json_mode=true; shift ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster hooks --help' for usage."
+        _unknown_flag "$1" hooks
         return 1
         ;;
       *)
@@ -105,8 +104,12 @@ cmd_hooks() {
       [[ "$_s" == "$_service" ]] && _found=true
     done <<< "$services"
     if [[ "$_found" == "false" ]]; then
-      err "Unknown service: $_service"
-      echo "Run 'muster hooks' to see available services."
+      # A typo of a subcommand (aprove) reads better than "unknown service"
+      if [[ -n "$(_suggest_closest "$_service" verify approve status lock unlock)" ]]; then
+        _unknown_command hooks "$_service" verify approve status lock unlock
+      else
+        _unknown_service "$_service"
+      fi
       return 1
     fi
   fi
@@ -482,8 +485,7 @@ _hooks_cmd_approve() {
         return 0
         ;;
       -*)
-        err "Unknown flag: $1"
-        echo "Run 'muster hooks approve --help' for usage."
+        _unknown_flag "$1" hooks
         return 1
         ;;
       *)

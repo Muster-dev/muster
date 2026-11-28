@@ -521,8 +521,7 @@ cmd_settings() {
 
   # Reject unknown flags
   if [[ "${1:-}" == --* ]]; then
-    err "Unknown flag: $1"
-    echo "Run 'muster settings --help' for usage."
+    _unknown_flag "$1" settings
     return 1
   fi
 

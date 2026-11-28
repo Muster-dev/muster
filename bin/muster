@@ -201,6 +201,7 @@ source "$MUSTER_ROOT/lib/core/engine.sh"
 source "$MUSTER_ROOT/lib/core/platform.sh"
 source "$MUSTER_ROOT/lib/core/registry.sh"
 source "$MUSTER_ROOT/lib/core/fleet_config.sh"
+source "$MUSTER_ROOT/lib/core/suggest.sh"
 
 # ── CI: never wait on a prompt ──
 # On a CI runner without a TTY every prompt is skipped (they already check
@@ -356,8 +357,9 @@ case "${1:-}" in
     cmd_hooks "$@"
     ;;
   cleanup)
+    shift
     source "$MUSTER_ROOT/lib/commands/cleanup.sh"
-    cmd_cleanup
+    cmd_cleanup "$@"
     ;;
   settings)
     shift
@@ -448,6 +450,19 @@ case "${1:-}" in
     cmd_verify "$@"
     ;;
   update|--update)
+    shift
+    case "${1:-}" in
+      --help|-h)
+        echo "Usage: muster update"
+        echo ""
+        echo "Update muster to the newest version on your update channel."
+        echo "Channel: muster settings --global update_mode release|source"
+        echo "Turn off the background check: muster settings --global update_check off"
+        exit 0
+        ;;
+      "") ;;
+      *) _unknown_flag "$1" update; exit 1 ;;
+    esac
     source "$MUSTER_ROOT/lib/core/updater.sh"
     update_apply
     ;;
@@ -594,10 +609,9 @@ case "${1:-}" in
     ;;
   *)
     err "Unknown command: $1"
-    source "$MUSTER_ROOT/lib/core/suggest.sh"
     # shellcheck disable=SC2046
     _suggest_print "$1" $(_suggest_commands) || true
-    echo "Run 'muster --help' for usage."
+    try_hint "muster --help"
     exit 1
     ;;
 esac

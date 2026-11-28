@@ -93,10 +93,7 @@ cmd_env() {
       ;;
     "" | help | --help | -h) _env_usage ;;
     *)
-      err "Unknown env command: $sub"
-      source "$MUSTER_ROOT/lib/core/suggest.sh"
-      _suggest_print "$sub" init set get unset list diff edit history check pull example codegen keygen recipient rekey guard run || true
-      printf '  Run: muster env help\n'
+      _unknown_command env "$sub" init set get unset list diff edit history check pull example codegen keygen recipient rekey guard run
       return 1
       ;;
   esac
@@ -156,7 +153,7 @@ _env_cmd_init() {
       --no-guard) guard="no"; shift ;;
       --guard) guard="yes"; shift ;;
       -h | --help) _env_usage; return 0 ;;
-      *) err "Unknown option: $1"; return 1 ;;
+      *) _unknown_flag "$1" env; return 1 ;;
     esac
   done
   _env_cmd_root || return 1
@@ -393,7 +390,7 @@ _env_cmd_set() {
       --no-schema) no_schema=true; shift ;;
       --force | -f) force=true; shift ;;
       -h | --help) _env_usage; return 0 ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) pairs[${#pairs[@]}]="$1"; shift ;;
     esac
   done
@@ -504,7 +501,7 @@ _env_cmd_get() {
       --env=*) env="${1#*=}"; shift ;;
       --reveal | --raw) reveal=true; shift ;;
       --json) json=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) key="$1"; shift ;;
     esac
   done
@@ -549,7 +546,7 @@ _env_cmd_unset() {
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
       -m | --message) msg="${2:-}"; shift 2 ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) keys[${#keys[@]}]="$1"; shift ;;
     esac
   done
@@ -598,7 +595,7 @@ _env_cmd_list() {
       --env=*) env="${1#*=}"; shift ;;
       --show-values | --reveal) show=true; shift ;;
       --json) json=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) env="$1"; shift ;;
     esac
   done
@@ -653,7 +650,7 @@ _env_cmd_diff() {
     case "$1" in
       --json) json=true; shift ;;
       --reveal) reveal=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) if [[ -z "$a" ]]; then a="$1"; else b="$1"; fi; shift ;;
     esac
   done
@@ -723,7 +720,7 @@ _env_cmd_edit() {
     case "$1" in
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) env="$1"; shift ;;
     esac
   done
@@ -871,7 +868,7 @@ _env_cmd_history() {
       --env=*) env="${1#*=}"; shift ;;
       --json) json=true; shift ;;
       --all) all=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) key="$1"; shift ;;
     esac
   done
@@ -914,7 +911,7 @@ _env_cmd_check() {
       --json) json=true; shift ;;
       --no-decrypt) no_decrypt=true; shift ;;
       --fail-on-stale) fail_stale=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) env="$1"; shift ;;
     esac
   done
@@ -1031,7 +1028,7 @@ _env_cmd_pull() {
       --format) format="${2:-}"; shift 2 ;;
       --format=*) format="${1#*=}"; shift ;;
       --force | -f) force=true; shift ;;
-      -*) err "Unknown option: $1"; return 1 ;;
+      -*) _unknown_flag "$1" env; return 1 ;;
       *) env="$1"; shift ;;
     esac
   done
@@ -1109,7 +1106,7 @@ _env_cmd_example() {
       --to | -o) to="${2:-}"; shift 2 ;;
       --to=*) to="${1#*=}"; shift ;;
       --stdout) to="/dev/stdout"; shift ;;
-      *) err "Unknown option: $1"; return 1 ;;
+      *) _unknown_flag "$1" env; return 1 ;;
     esac
   done
   _env_cmd_root || return 1
@@ -1129,7 +1126,7 @@ _env_cmd_keygen() {
       --ci=*) ci="${1#*=}"; shift ;;
       --envs) envs="${2:-}"; shift 2 ;;
       --envs=*) envs="${1#*=}"; shift ;;
-      *) err "Unknown option: $1"; return 1 ;;
+      *) _unknown_flag "$1" env; return 1 ;;
     esac
   done
   has_cmd jq || { err "muster env needs jq"; return 1; }
@@ -1235,7 +1232,7 @@ _env_cmd_recipient() {
           --pubkey=*) pub="${1#*=}"; shift ;;
           --envs) envs="${2:-}"; shift 2 ;;
           --envs=*) envs="${1#*=}"; shift ;;
-          -*) err "Unknown option: $1"; return 1 ;;
+          -*) _unknown_flag "$1" env; return 1 ;;
           *) id="$1"; shift ;;
         esac
       done
@@ -1266,7 +1263,7 @@ _env_cmd_rekey() {
     case "$1" in
       --env | -e) env="${2:-}"; shift 2 ;;
       --env=*) env="${1#*=}"; shift ;;
-      *) err "Unknown option: $1"; return 1 ;;
+      *) _unknown_flag "$1" env; return 1 ;;
     esac
   done
   _env_cmd_root || return 1
