@@ -64,6 +64,9 @@ muster cloud status            # show Fleet Cloud login & relay status
 muster cloud logout            # clear Fleet Cloud credentials
 muster cloud login --qr        # also print a QR of the login URL (if qrencode is installed)
 muster cloud connect           # pair this server: install muster-agent, code + QR, offer a service
+muster cloud activity [--json] [--limit N]  # recent deploy activity reported to your Fleet Cloud account
+muster cloud notify test [--json]           # Muster Pro: send a test alert to your alert channels
+muster settings --global cloud.activity off # stop reporting deploy activity (or MUSTER_CLOUD_ACTIVITY=0)
 muster ask [question]          # Muster Assistant (Fleet Cloud): explain failures, propose approved actions
 muster ask --json              # NDJSON events for muster-tui; approvals via stdin
 muster ask --server <name> [q] # ask about a fleet server (works anywhere; tools run on that server)
@@ -122,7 +125,7 @@ muster/
 ├── bin/muster                     ← entry point (routes commands, startup integrity check)
 ├── bin/muster-mcp                 ← MCP server (stdio; 2026-07-28 + initialize-era; tools call `muster … --json`)
 ├── action.yml + action/           ← GitHub Action (uses: Muster-dev/muster@v0): install.sh, install-tunnel.sh, setup-ssh.sh, run.sh (→ muster ci run), cleanup.sh
-├── lib/core/                      ← config, colors, logger (symbols, try_hint, next_hints), platform, utils, engine (JSON helpers), scanner, credentials, remote, k8s_diag, updater, build_context, fleet, cloud, groups, app_verify, payload_sign, trust, hook_security, relay_guard, redact, assistant, hints, preflight, suggest, nextstep, setup_txn, ci, env_store, rollout (+rollout_k8s)
+├── lib/core/                      ← config, colors, logger (symbols, try_hint, next_hints), platform, utils, engine (JSON helpers), scanner, credentials, remote, k8s_diag, updater, build_context, fleet, cloud, groups, app_verify, payload_sign, trust, hook_security, relay_guard, redact, assistant, hints, preflight, suggest, nextstep, setup_txn, ci, env_store, rollout (+rollout_k8s), activity
 ├── lib/tui/                       ← menu, checklist, spinner, progress, streambox, dashboard, order
 ├── lib/commands/                  ← completion (bash/zsh/fish + --list), mcp (install/doctor/serve), setup (+setup_scan, setup_strategy), deploy, rollout (status/promote/abort), dev, status, logs (+logs_api), rollback (+rollback_json), restart, history, doctor, cleanup, settings, uninstall, fleet, fleet_deploy, fleet_sync, fleet_agent, fleet_remote (test --json/logs/restart/history), group, verify, auth, trust, hooks (+hooks_api), diff, addon, projects, ask, cloud, explain, ci, env (+env_guard, env_codegen; also `muster run`), flag
 ├── lib/agent/muster-agent.sh     ← standalone fleet monitoring daemon (no lib dependencies)
@@ -136,6 +139,7 @@ muster/
 ├── docs/ci.md                     ← GitHub Actions / GitLab / generic CI guide
 ├── docs/env.md                    ← muster env / run / flag: quickstart, security model, roadmap
 ├── docs/ENGINE-API.md             ← --json contract (every command/event shape; muster-tui relies on it)
+├── docs/cloud-activity.md         ← deploy activity reporting to Fleet Cloud: what's sent, privacy, controls, HTTP contract
 ├── docs/rollouts.md               ← blue-green / canary / version visibility (config, commands, k8s mechanics)
 ├── docs/troubleshooting.md        ← generated from the rule table (make docs)
 ├── docs/fleet/fleet.md            ← fleet deployment guide
@@ -184,6 +188,7 @@ your-project/
 | `hook_security` | `on` | Per-machine hook approval & dangerous-command gate (`on`/`off`) |
 | `deploy_password_hash` | `""` | SHA-256 hash of optional deploy password (set via `muster settings --global deploy_password <pw\|off>`) |
 | `assistant` | `on` | Muster Assistant on this machine (`on`/`off`, kill switch for `muster ask`) |
+| `cloud.activity` | `on` | Report deploy activity to Fleet Cloud when signed in (`on`/`off`; docs/cloud-activity.md) |
 | `cloud.*` | `{}` | Fleet Cloud metadata (`cloud.relay`, `cloud.org_id`, `cloud.token_ref`, `cloud.token_id`, `cloud.name`); managed by `muster cloud login` / `logout` (token stored in OS keychain or `~/.muster/tokens/cloud.json`) |
 
 Edit via `muster settings` (TUI) or `muster settings --global <key> <value>` (scripted).
@@ -308,6 +313,10 @@ Key files: `lib/core/fleet.sh` (config reader, SSH primitives, token storage), `
 Remote mode (`muster ask --server <name>`): no project needed; the server must be muster-mode (cloud or SSH). Consent per server in `~/.muster/assistant/servers.json` (0600). Status is fetched first (`server_unreachable` before any session). Tools map to `_fleet_remote_muster` (lib/commands/fleet_remote.sh: status/history/hooks status/deploy/rollback), `muster fleet logs` and `muster fleet restart`; `read_config`/`read_hook`/`muster_doctor`/`propose_hook_edit` return "not available for remote servers yet". Context carries `surface: "cli"` + `remote: {server, transport, …}`.
 
 `muster cloud connect` (`lib/commands/cloud.sh`) installs or updates muster-agent (≥ 0.4.0 for `pair`), runs `muster-agent pair`, offers `install-service` (sudo, or `--user-service`), then polls `muster-agent status --connected`.
+
+## Deploy Activity (Fleet Cloud)
+
+`lib/core/activity.sh` (guide + HTTP contract: docs/cloud-activity.md). `_activity_begin <action>` / `_activity_finish <action> <rc>` wrap `cmd_deploy`, `cmd_rollback`, `cmd_restart`, `cmd_promote`, `cmd_abort` and the fleet `deploy`/`rollback`/`restart` routes. They nest, and only the outermost call reports. `_history_log_event` feeds `_activity_note` (a TSV run file `~/.muster/activity-queue/.run-$$`, safe in subshells; `fleet:<machine>` → one event per server). Deploys use the `_DR_*` summary records. The Ctrl+C exits call `_activity_finish_now … 130`. One event per run goes to `POST $MUSTER_CLOUD_API/api/activity` (default https://cloud.getmuster.dev), with the CLI token on curl's stdin (`-K -`) and `X-Muster-Client` from `_muster_client_header` (lib/core/cloud.sh, shared). Every string goes through `redact_text` (fails closed), IPs become `‹ip›` and paths become `‹path›`. No logs, env values or hook data are sent. Delivery is a background curl (3s connect / 5s max) that never fails the command. Events are queued in `~/.muster/activity-queue/` (0700, max 200) and flushed oldest first. 2xx/4xx/501 remove the event, while offline/5xx/429 keep it. CI waits for the send without flushing. `MUSTER_ACTIVITY_SYNC=1` sends in the foreground (tests). Off switches: `cloud.activity off` (global), `"cloud": {"activity": false}` (muster.json), `MUSTER_CLOUD_ACTIVITY=0`, or not signed in. Source: `MUSTER_DEPLOY_SOURCE=mcp|assistant`/`MUSTER_MCP`/`MUSTER_ASK` → mcp/assistant, `_ci_detected` → ci, `MUSTER_CLIENT_UI` → tui, else cli. `muster cloud activity` (GET /api/activity) and `muster cloud notify test` (POST /api/alerts/test) handle 402 `pro_required` (upsell) and 404/501 (server side not live). Tests: `tests/test_cloud_activity.sh` + `tests/fixtures/mock_activity.py`.
 
 ## MCP Server
 

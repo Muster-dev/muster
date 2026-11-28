@@ -5,6 +5,23 @@ if ! declare -f _cred_keychain_get >/dev/null 2>&1; then
   source "$MUSTER_ROOT/lib/core/credentials.sh"
 fi
 
+# ── Official client header ──
+
+# "muster-cli/0.7.3 (macOS; bash 3.2)" for the X-Muster-Client header on
+# Fleet Cloud API calls (activity, alerts, assistant). Shared helper: use it
+# instead of building the string by hand.
+_muster_client_header() {
+  local os
+  case "$(uname -s 2>/dev/null)" in
+    Darwin) os="macOS" ;;
+    Linux) os="Linux" ;;
+    FreeBSD) os="FreeBSD" ;;
+    MINGW* | MSYS* | CYGWIN*) os="Windows" ;;
+    *) os="unknown" ;;
+  esac
+  printf 'muster-cli/%s (%s; bash %s.%s)' "${MUSTER_VERSION:-dev}" "$os" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"
+}
+
 # ── Binary detection ──
 
 _fleet_cloud_available() {

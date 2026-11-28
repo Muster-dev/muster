@@ -13,6 +13,14 @@ source "$MUSTER_ROOT/lib/skills/manager.sh"
 source "$MUSTER_ROOT/lib/commands/history.sh"
 
 cmd_rollback() {
+  declare -f _activity_begin >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/activity.sh"
+  _activity_begin rollback
+  local _act_rc=0
+  _rollback_main "$@" || _act_rc=$?
+  _activity_finish rollback "$_act_rc"
+}
+
+_rollback_main() {
   local _approve_hooks=false _json_mode=false _rb_target=""
   [[ "${MUSTER_APPROVE_HOOKS:-}" == "1" || "${MUSTER_APPROVE_HOOKS:-}" == "true" ]] && _approve_hooks=true
   while [[ $# -gt 0 ]]; do

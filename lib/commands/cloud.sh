@@ -9,6 +9,7 @@
 
 source "$MUSTER_ROOT/lib/core/cloud.sh"
 source "$MUSTER_ROOT/lib/core/credentials.sh"
+declare -f _activity_enabled >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/activity.sh"
 
 MUSTER_CLOUD_DEFAULT_RELAY="${MUSTER_CLOUD_RELAY:-https://relay.getmuster.dev}"
 
@@ -92,6 +93,8 @@ cmd_cloud() {
     logout) _cloud_logout "$@" ;;
     status | whoami) _cloud_status "$@" ;;
     connect) _cloud_connect "$@" ;;
+    activity) _cloud_activity "$@" ;;
+    notify) _cloud_notify "$@" ;;
     -h | --help | help) _cloud_help ;;
     *)
       _unknown_command cloud "$sub" login logout status connect
@@ -115,9 +118,23 @@ _cloud_help() {
   echo "                          muster-agent, shows a code + QR to approve)"
   echo "                          Flags: --name <n> --project <dir> --relay <url>"
   echo "                                 --service | --no-service  --yes"
+  echo "  activity [--json] [--limit N]"
+  echo "                          Recent deploys, rollbacks and restarts reported"
+  echo "                          to your account (default 20, max 200)"
+  echo "  notify test [--json]    Send a test alert to your configured channels"
+  echo "                          (Muster Pro)"
+  echo ""
+  echo "Deploy activity:"
+  echo "  When signed in, each deploy, rollback, restart, promote and abort sends"
+  echo "  one event (names, versions, results; never logs or secrets) to your"
+  echo "  dashboard. Turn off: muster settings --global cloud.activity off,"
+  echo "  \"cloud\": {\"activity\": false} in muster.json, or MUSTER_CLOUD_ACTIVITY=0."
+  echo "  Details: docs/cloud-activity.md"
   echo ""
   echo "Environment:"
   echo "  MUSTER_CLOUD_RELAY      Relay URL (default: https://relay.getmuster.dev)"
+  echo "  MUSTER_CLOUD_API        Dashboard API (default: https://cloud.getmuster.dev)"
+  echo "  MUSTER_CLOUD_ACTIVITY=0 Don't report deploy activity"
   echo "  MUSTER_NO_BROWSER=1     Don't try to open a browser"
 }
 
@@ -376,6 +393,7 @@ _cloud_status() {
     printf '  %bTunnel:%b  %bnot installed%b %b(curl -fsSL https://getmuster.dev/fleet-cloud/install.sh | bash -s -- --tunnel)%b\n' \
       "$DIM" "$RESET" "$YELLOW" "$RESET" "$DIM" "$RESET"
   fi
+  _cloud_status_activity "$token"
   echo ""
   [[ -n "$token" && -n "$org" ]]
 }
@@ -605,4 +623,259 @@ _cloud_connect() {
   echo ""
   printf '  %bThis server now shows up under Servers at cloud.getmuster.dev.%b\n' "$DIM" "$RESET"
   echo ""
+}
+
+# ── Deploy activity + alerts (Muster Pro) ──
+
+# "Activity:" line for muster cloud status
+_cloud_status_activity() {
+  local token="$1" why queued state
+  why=$(_activity_disabled_reason)
+  queued=$(_activity_queue_count)
+  if [[ -n "$why" ]]; then
+    state="${DIM}off${RESET} ${DIM}(${why})${RESET}"
+  elif [[ -z "$token" ]]; then
+    state="${DIM}off (not logged in)${RESET}"
+  else
+    state="${GREEN}on${RESET} ${DIM}(muster settings --global cloud.activity off to stop)${RESET}"
+  fi
+  printf '  %bActivity:%b %b\n' "$DIM" "$RESET" "$state"
+  if [[ "$queued" != "0" ]]; then
+    printf '  %bQueued:%b   %s event(s) waiting to send\n' "$DIM" "$RESET" "$queued"
+  fi
+}
+
+# GET/POST against the dashboard API with the CLI token. The token goes to
+# curl on stdin (-K -), never in argv. Sets _CLOUD_HTTP_STATUS/_CLOUD_HTTP_BODY.
+# Usage: _cloud_api METHOD path [json_body]
+_cloud_api() {
+  local method="$1" path="$2" body="${3:-}" tok out
+  tok=$(_activity_token)
+  _CLOUD_HTTP_STATUS="401"
+  _CLOUD_HTTP_BODY='{"error":"not_logged_in"}'
+  [[ -n "$tok" ]] || return 1
+  local args=(-sS --connect-timeout 5 --max-time 20 -w '\n%{http_code}' -K -
+    -H "X-Muster-Client: $(_muster_client_header)" -H 'Accept: application/json' -X "$method")
+  if [[ -n "$body" ]]; then
+    args[${#args[@]}]="-H"
+    args[${#args[@]}]="Content-Type: application/json"
+    args[${#args[@]}]="--data-binary"
+    args[${#args[@]}]="$body"
+  fi
+  if ! out=$(printf 'header = "Authorization: Bearer %s"\n' "$tok" |
+    curl "${args[@]}" "$(_activity_api_base)${path}" 2>/dev/null); then
+    _CLOUD_HTTP_STATUS="000"
+    _CLOUD_HTTP_BODY=""
+    return 1
+  fi
+  _CLOUD_HTTP_STATUS="${out##*$'\n'}"
+  _CLOUD_HTTP_BODY="${out%$'\n'*}"
+  [[ "$_CLOUD_HTTP_STATUS" == 2?? ]]
+}
+
+# Explain a failed dashboard API call. Usage: _cloud_api_error json feature
+#   feature: activity | alerts
+_cloud_api_error() {
+  local json="$1" feature="$2" code msg hint="" upgrade=""
+  code=$(printf '%s' "$_CLOUD_HTTP_BODY" | jq -r '.error // empty' 2>/dev/null)
+  case "$_CLOUD_HTTP_STATUS" in
+    000)
+      code="network_error"
+      msg="Can't reach Fleet Cloud at $(_activity_api_base)"
+      ;;
+    401 | 403)
+      [[ -z "$code" || "$code" == "unauthorized" ]] && code="not_logged_in"
+      msg="Not signed in to Fleet Cloud (or the token was revoked)"
+      hint="Run: muster cloud login"
+      ;;
+    402)
+      code="pro_required"
+      upgrade=$(printf '%s' "$_CLOUD_HTTP_BODY" | jq -r '.upgrade_url // empty' 2>/dev/null)
+      [[ "$upgrade" == https://* ]] || upgrade="$(_activity_api_base)/billing"
+      if [[ "$feature" == "alerts" ]]; then
+        msg="Alerts are part of Muster Pro"
+      else
+        msg="Activity history is part of Muster Pro"
+      fi
+      hint="Upgrade at ${upgrade}"
+      ;;
+    404 | 501)
+      code="not_available"
+      msg="This Fleet Cloud server doesn't support ${feature} yet"
+      hint="Nothing to do on this machine; it will work once the server side is live."
+      ;;
+    *)
+      [[ -z "$code" ]] && code="http_${_CLOUD_HTTP_STATUS}"
+      msg=$(printf '%s' "$_CLOUD_HTTP_BODY" | jq -r '.message // empty' 2>/dev/null | head -c 300)
+      [[ -z "$msg" ]] && msg="Fleet Cloud returned HTTP ${_CLOUD_HTTP_STATUS}"
+      ;;
+  esac
+  if [[ "$json" == "true" ]]; then
+    jq -nc --arg e "$code" --arg m "$msg" --arg h "$hint" --arg u "$upgrade" --arg s "$_CLOUD_HTTP_STATUS" \
+      '{error: $e, message: $m, http_status: ($s | tonumber? // 0)}
+       + (if $h != "" then {hint: $h} else {} end) + (if $u != "" then {upgrade_url: $u} else {} end)'
+  else
+    if [[ "$code" == "pro_required" || "$code" == "not_available" ]]; then
+      info "$msg"
+    else
+      err "$msg"
+    fi
+    [[ -n "$hint" ]] && printf '  %b%s%b\n' "$DIM" "$hint" "$RESET"
+  fi
+  return 1
+}
+
+_cloud_activity() {
+  local json=false limit=20
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json) json=true; shift ;;
+      --limit) limit="${2:-}"; shift 2 2>/dev/null || shift ;;
+      --limit=*) limit="${1#--limit=}"; shift ;;
+      -h | --help)
+        echo "Usage: muster cloud activity [--json] [--limit N]"
+        echo ""
+        echo "Recent deploy activity reported to your Fleet Cloud account (all"
+        echo "machines and CI runs), newest first. --limit 1-200 (default 20)."
+        return 0
+        ;;
+      *)
+        err "Unknown flag: $1"
+        echo "Run 'muster cloud activity --help' for usage."
+        return 1
+        ;;
+    esac
+  done
+  if ! [[ "$limit" =~ ^[0-9]+$ ]] || ((limit < 1 || limit > 200)); then
+    if [[ "$json" == "true" ]]; then
+      printf '{"error":"usage","message":"--limit must be a number from 1 to 200"}\n'
+    else
+      err "--limit must be a number from 1 to 200"
+    fi
+    return 1
+  fi
+  if [[ "$json" == "true" ]]; then
+    source "$MUSTER_ROOT/lib/core/engine.sh"
+    source "$MUSTER_ROOT/lib/core/auth.sh"
+    _json_auth_gate "read" || return 1
+  fi
+  if ! has_cmd curl || ! has_cmd jq; then
+    err "muster cloud activity needs curl and jq"
+    return 1
+  fi
+
+  if ! _cloud_api GET "/api/activity?limit=${limit}"; then
+    _cloud_api_error "$json" activity
+    return 1
+  fi
+  if ! printf '%s' "$_CLOUD_HTTP_BODY" | jq -e '.events | type == "array"' >/dev/null 2>&1; then
+    _CLOUD_HTTP_STATUS="502"
+    _CLOUD_HTTP_BODY='{"message":"Unexpected response from Fleet Cloud"}'
+    _cloud_api_error "$json" activity
+    return 1
+  fi
+  if [[ "$json" == "true" ]]; then
+    printf '%s' "$_CLOUD_HTTP_BODY" | jq -c '{events: .events, next_cursor: (.next_cursor // null)}'
+    return 0
+  fi
+
+  local n
+  n=$(printf '%s' "$_CLOUD_HTTP_BODY" | jq '.events | length')
+  echo ""
+  if [[ "$n" == "0" ]]; then
+    printf '  %bNo activity yet. Deploys show up here once this machine is signed in.%b\n' "$DIM" "$RESET"
+    echo ""
+    return 0
+  fi
+  # ts  action  result  project  services  who/where
+  printf '%s' "$_CLOUD_HTTP_BODY" | jq -r '.events[] |
+    [ (.ts // "" | sub("T"; " ") | sub("(\\.[0-9]+)?(Z|[+-][0-9:]+)$"; "") | .[0:16]),
+      (.action // "?"), (.result // "?"), (.project // "-"),
+      ([.services[]? | .name + (if .version then "@" + .version else "" end)] | join(", ") | if . == "" then "-" else .[0:60] end),
+      ((.actor // "?") + " via " + (.source // "?") + (if .server then " on " + .server else "" end)) ] | @tsv' |
+    while IFS=$'\t' read -r ts action result project svcs who; do
+      local color="$GREEN" mark="✓"
+      case "$result" in
+        failed) color="$RED"; mark="✗" ;;
+        cancelled) color="$YELLOW"; mark="!" ;;
+        paused) color="$YELLOW"; mark="‖" ;;
+      esac
+      printf '  %b%s%b %b%s%b  %-8s %-14s %s\n' "$color" "$mark" "$RESET" "$DIM" "$ts" "$RESET" "$action" "$project" "$svcs"
+      printf '      %b%s · %s%b\n' "$DIM" "$result" "$who" "$RESET"
+    done
+  echo ""
+}
+
+_cloud_notify() {
+  local sub="${1:-}"
+  shift 2>/dev/null || true
+  case "$sub" in
+    test) _cloud_notify_test "$@" ;;
+    "" | -h | --help | help)
+      echo "Usage: muster cloud notify test [--json]"
+      echo ""
+      echo "Ask Fleet Cloud to send a test alert to every alert channel set up"
+      echo "for your account (Slack, Discord, email, webhooks). Muster Pro."
+      [[ -z "$sub" ]] && return 1
+      return 0
+      ;;
+    *)
+      err "Unknown notify command: ${sub}"
+      echo "Usage: muster cloud notify test [--json]"
+      return 1
+      ;;
+  esac
+}
+
+_cloud_notify_test() {
+  local json=false
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json) json=true; shift ;;
+      *)
+        err "Unknown flag: $1"
+        return 1
+        ;;
+    esac
+  done
+  if [[ "$json" == "true" ]]; then
+    source "$MUSTER_ROOT/lib/core/engine.sh"
+    source "$MUSTER_ROOT/lib/core/auth.sh"
+    _json_auth_gate "deploy" || return 1
+  fi
+  if ! has_cmd curl || ! has_cmd jq; then
+    err "muster cloud notify needs curl and jq"
+    return 1
+  fi
+  local body
+  body=$(jq -nc --arg h "$(_activity_hostname)" '{v: 1, host: $h}')
+  if ! _cloud_api POST "/api/alerts/test" "$body"; then
+    local code
+    code=$(printf '%s' "$_CLOUD_HTTP_BODY" | jq -r '.error // empty' 2>/dev/null)
+    if [[ "$code" == "no_channels" ]]; then
+      if [[ "$json" == "true" ]]; then
+        jq -nc --arg u "$(_activity_api_base)/alerts" '{error: "no_channels", message: "No alert channels are set up", hint: ("Add one at " + $u)}'
+      else
+        info "No alert channels are set up yet."
+        printf '  %bAdd one at %s/alerts%b\n' "$DIM" "$(_activity_api_base)" "$RESET"
+      fi
+      return 1
+    fi
+    _cloud_api_error "$json" alerts
+    return 1
+  fi
+  if [[ "$json" == "true" ]]; then
+    printf '%s' "$_CLOUD_HTTP_BODY" | jq -c '{ok: (.ok // true), channels: (.channels // [])}' 2>/dev/null ||
+      printf '{"ok":true,"channels":[]}\n'
+    return 0
+  fi
+  local n
+  n=$(printf '%s' "$_CLOUD_HTTP_BODY" | jq '.channels // [] | length' 2>/dev/null)
+  ok "Test alert sent"
+  if [[ "${n:-0}" != "0" ]]; then
+    printf '%s' "$_CLOUD_HTTP_BODY" | jq -r '.channels[] | [(.type // "?"), (.name // ""), (if .ok == false then "failed: " + (.error // "unknown") else "sent" end)] | @tsv' |
+      while IFS=$'\t' read -r type name state; do
+        printf '  %b•%b %s %s %b(%s)%b\n' "$ACCENT" "$RESET" "$type" "$name" "$DIM" "$state" "$RESET"
+      done
+  fi
 }

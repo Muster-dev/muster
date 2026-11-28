@@ -60,16 +60,16 @@ _settings_global_cli() {
 
   # Validate key
   case "$key" in
-    tui_mode|color_mode|log_color_mode|log_retention_days|default_stack|default_health_timeout|scanner_exclude|update_check|update_mode|minimal|machine_role|deploy_password|signing|service_lock_timeout|deploy_name|assistant) ;;
+    tui_mode|color_mode|log_color_mode|log_retention_days|default_stack|default_health_timeout|scanner_exclude|update_check|update_mode|minimal|machine_role|deploy_password|signing|service_lock_timeout|deploy_name|assistant|cloud.activity) ;;
     *)
       err "Unknown global setting: ${key}"
       _suggest_print "$key" tui_mode color_mode log_color_mode log_retention_days default_stack \
         default_health_timeout scanner_exclude update_check update_mode minimal machine_role \
-        deploy_password signing service_lock_timeout deploy_name assistant || true
+        deploy_password signing service_lock_timeout deploy_name assistant cloud.activity || true
       echo "    Valid keys: tui_mode, color_mode, log_color_mode, log_retention_days,"
       echo "      default_stack, default_health_timeout, scanner_exclude, update_check,"
       echo "      update_mode, minimal, machine_role, deploy_password, signing,"
-      echo "      service_lock_timeout, deploy_name, assistant"
+      echo "      service_lock_timeout, deploy_name, assistant, cloud.activity"
       return 1
       ;;
   esac
@@ -189,6 +189,13 @@ _settings_global_cli() {
       case "$value" in
         on|off) ;;
         *) err "assistant must be on or off"; return 1 ;;
+      esac
+      global_config_set "$key" "\"$value\""
+      ;;
+    cloud.activity)
+      case "$value" in
+        on|off) ;;
+        *) err "cloud.activity must be on or off"; return 1 ;;
       esac
       global_config_set "$key" "\"$value\""
       ;;

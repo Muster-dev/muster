@@ -206,6 +206,7 @@ source "$MUSTER_ROOT/lib/core/platform.sh"
 source "$MUSTER_ROOT/lib/core/registry.sh"
 source "$MUSTER_ROOT/lib/core/fleet_config.sh"
 source "$MUSTER_ROOT/lib/core/suggest.sh"
+source "$MUSTER_ROOT/lib/core/activity.sh"
 
 # ── CI: never wait on a prompt ──
 # On a CI runner without a TTY every prompt is skipped (they already check
