@@ -1097,7 +1097,7 @@ _fleet_cmd_pair() {
 
   # Verify machine exists
   if ! _fleet_load_machine "$name" 2>/dev/null; then
-    err "Machine '${name}' not found"
+    _unknown_server "$name"
     return 1
   fi
 
@@ -1512,7 +1512,7 @@ _fleet_cmd_group() {
   local _m
   for _m in "$@"; do
     if ! _fleet_load_machine "$_m" 2>/dev/null; then
-      err "Machine '${_m}' not found"
+      _unknown_server "$_m"
       return 1
     fi
   done
@@ -1589,6 +1589,10 @@ _fleet_cmd_status() {
         machines[${#machines[@]}]="$m"
       done <<< "$group_members"
     else
+      if [[ "$json_mode" != "true" ]] && ! _in_list "$target" "$(fleet_machines 2>/dev/null)"; then
+        _unknown_server "$target" "server or group"
+        return 1
+      fi
       machines[0]="$target"
     fi
   else
@@ -2105,6 +2109,10 @@ _fleet_cmd_rollback() {
         machines[${#machines[@]}]="$m"
       done <<< "$group_members"
     else
+      if ! _in_list "$target" "$(fleet_machines 2>/dev/null)"; then
+        _unknown_server "$target" "server or group"
+        return 1
+      fi
       machines[0]="$target"
     fi
   else
@@ -2504,7 +2512,7 @@ _fleet_cmd_edit() {
   fi
 
   if ! _fleet_load_machine "$machine" 2>/dev/null; then
-    err "Machine '${machine}' not found"
+    _unknown_server "$machine"
     return 1
   fi
 

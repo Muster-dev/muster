@@ -389,7 +389,7 @@ fleet_remove_machine() {
     fleet_cfg_project_delete "$_FP_FLEET" "$_FP_GROUP" "$_FP_PROJECT"
     ok "Removed machine '${name}'"
   else
-    err "Machine '${name}' not found"
+    _unknown_server "$name"
     return 1
   fi
 }

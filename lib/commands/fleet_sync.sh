@@ -39,10 +39,8 @@ _fleet_cmd_sync() {
       machines="$group_machines"
     else
       # Single machine — verify it exists
-      local exists
-      exists=$(jq -r --arg n "$target" '.machines[$n] // empty' "$FLEET_CONFIG_FILE" 2>/dev/null)
-      if [[ -z "$exists" ]]; then
-        err "Server or group '${target}' not found"
+      if ! _in_list "$target" "$(fleet_machines 2>/dev/null)"; then
+        _unknown_server "$target" "server or group"
         return 1
       fi
       machines="$target"

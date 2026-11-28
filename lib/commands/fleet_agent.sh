@@ -71,7 +71,7 @@ _fleet_cmd_install_agent() {
   _fleet_load_machine "$machine"
   fleet_require_ssh "$machine" "The monitoring agent installer" || return 1
   if [[ -z "$_FM_HOST" ]]; then
-    err "Machine '${machine}' not found"
+    _unknown_server "$machine"
     return 1
   fi
 
@@ -637,7 +637,7 @@ _fleet_cmd_remove_agent() {
   _fleet_load_machine "$machine"
   fleet_require_ssh "$machine" "Removing the monitoring agent" || return 1
   if [[ -z "$_FM_HOST" ]]; then
-    err "Machine '${machine}' not found"
+    _unknown_server "$machine"
     return 1
   fi
 

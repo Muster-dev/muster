@@ -9,6 +9,14 @@ fi
 
 # Terminal size (updated on SIGWINCH)
 TERM_COLS=80
+
+# Is a word one of the lines of a list? No pipe, so it's safe under
+# pipefail (`producer | grep -q` can SIGPIPE the producer and "fail").
+# Args: word newline-separated-list
+_in_list() {
+  local nl=$'\n'
+  [[ -n "$1" && "${nl}${2}${nl}" == *"${nl}${1}${nl}"* ]]
+}
 # shellcheck disable=SC2034
 TERM_ROWS=24
 
@@ -891,15 +899,15 @@ _deploy_lock_show_tui() {
   local duration
   duration=$(_deploy_lock_duration "$lock_started")
   echo ""
-  printf '%b  %b*%b User:      %s\n' "" "${ACCENT}" "${RESET}" "$lock_user"
-  printf '%b  %b*%b PID:       %s\n' "" "${ACCENT}" "${RESET}" "$lock_pid"
-  printf '%b  %b*%b Started:   %s\n' "" "${ACCENT}" "${RESET}" "$lock_started"
-  printf '%b  %b*%b Duration:  %s\n' "" "${ACCENT}" "${RESET}" "$duration"
+  printf '%b  %b•%b User:      %s\n' "" "${ACCENT}" "${RESET}" "$lock_user"
+  printf '%b  %b•%b PID:       %s\n' "" "${ACCENT}" "${RESET}" "$lock_pid"
+  printf '%b  %b•%b Started:   %s\n' "" "${ACCENT}" "${RESET}" "$lock_started"
+  printf '%b  %b•%b Duration:  %s\n' "" "${ACCENT}" "${RESET}" "$duration"
   if [[ -n "$lock_services" ]]; then
-    printf '%b  %b*%b Services:  %s\n' "" "${ACCENT}" "${RESET}" "$lock_services"
+    printf '%b  %b•%b Services:  %s\n' "" "${ACCENT}" "${RESET}" "$lock_services"
   fi
   if [[ "$lock_terminal" != "unknown" && -n "$lock_terminal" ]]; then
-    printf '%b  %b*%b Terminal:  %s\n' "" "${ACCENT}" "${RESET}" "$lock_terminal"
+    printf '%b  %b•%b Terminal:  %s\n' "" "${ACCENT}" "${RESET}" "$lock_terminal"
   fi
 
   # Separator
@@ -1121,12 +1129,12 @@ _service_lock_acquire() {
         duration=$(_deploy_lock_duration "$_SLOCK_STARTED")
         printf '\n'
         printf '%b  %b!%b Service %b%s%b is locked\n' "" "${YELLOW}" "${RESET}" "${BOLD}" "$service" "${RESET}"
-        printf '%b  %b*%b User:    %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_USER"
-        printf '%b  %b*%b Source:  %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_SOURCE"
-        printf '%b  %b*%b Host:    %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_HOST"
-        printf '%b  %b*%b Started: %s (%s ago)\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_STARTED" "$duration"
+        printf '%b  %b•%b User:    %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_USER"
+        printf '%b  %b•%b Source:  %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_SOURCE"
+        printf '%b  %b•%b Host:    %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_HOST"
+        printf '%b  %b•%b Started: %s (%s ago)\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_STARTED" "$duration"
         if [[ "$_SLOCK_SOURCE" == "local" ]]; then
-          printf '%b  %b*%b PID:     %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_PID"
+          printf '%b  %b•%b PID:     %s\n' "" "${ACCENT}" "${RESET}" "$_SLOCK_PID"
         fi
         printf '\n'
 

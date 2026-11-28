@@ -14,7 +14,7 @@ cmd_logs() {
         echo "Stream logs for a service."
         echo ""
         echo "Flags:"
-        echo "  --tail N, -n N  Print the last N lines and exit (add --follow to keep streaming)"
+        echo "  --tail N, -n N  Print the last N lines and exit (--follow keeps streaming)"
         echo "  --follow, -f    With --tail: keep streaming after the last N lines"
         echo "  --json          One NDJSON event per line: {\"event\":\"log\",…}"
         echo "  -h, --help      Show this help"
@@ -51,7 +51,7 @@ cmd_logs() {
   local project_dir
   project_dir="$(dirname "$CONFIG_FILE")"
 
-  if [[ -n "$target" ]] && ! config_services | grep -qxF -- "$target"; then
+  if [[ -n "$target" ]] && ! _in_list "$target" "$(config_services)"; then
     _unknown_service "$target"
     return 1
   fi

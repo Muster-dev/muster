@@ -25,16 +25,17 @@ cmd_diff() {
   # shellcheck disable=SC2034
   project_dir="$(dirname "$CONFIG_FILE")"
 
+  local target="${1:-all}"
+  if [[ "$target" != "all" ]] && ! _in_list "$target" "$(config_services)"; then
+    _unknown_service "$target"
+    return 1
+  fi
+
   if ! _git_is_repo; then
     err "Not a git repository — diffs require git"
     return 1
   fi
 
-  local target="${1:-all}"
-  if [[ "$target" != "all" ]] && ! config_services | grep -qxF -- "$target"; then
-    _unknown_service "$target"
-    return 1
-  fi
   local current_sha
   current_sha=$(_git_current_sha)
 

@@ -73,7 +73,7 @@ cmd_history() {
   fi
 
   load_config
-  if [[ -n "$filter" && "$_json_mode" != "true" ]] && ! config_services | grep -qxF -- "$filter"; then
+  if [[ -n "$filter" && "$_json_mode" != "true" ]] && ! _in_list "$filter" "$(config_services)"; then
     _unknown_service "$filter"
     return 1
   fi
