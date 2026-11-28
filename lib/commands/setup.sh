@@ -151,7 +151,7 @@ _setup_remote_agent() {
   echo ""
 
   printf '%b\n' "  ${BOLD}Relay URL${RESET} ${DIM}(e.g. wss://relay.example.com/v1/tunnel)${RESET}"
-  printf '  %b>%b ' "$ACCENT" "$RESET"
+  printf '  %b›%b ' "$ACCENT" "$RESET"
   read -r _relay_url
   if [[ -z "$_relay_url" ]]; then
     err "Relay URL is required"
@@ -160,7 +160,7 @@ _setup_remote_agent() {
 
   echo ""
   printf '%b\n' "  ${BOLD}Organization ID${RESET}"
-  printf '  %b>%b ' "$ACCENT" "$RESET"
+  printf '  %b›%b ' "$ACCENT" "$RESET"
   read -r _org_id
   if [[ -z "$_org_id" ]]; then
     err "Organization ID is required"
@@ -169,7 +169,7 @@ _setup_remote_agent() {
 
   echo ""
   printf '%b\n' "  ${BOLD}Join token${RESET} ${DIM}(from cloud.getmuster.dev → Connect a server)${RESET}"
-  printf '  %b>%b ' "$ACCENT" "$RESET"
+  printf '  %b›%b ' "$ACCENT" "$RESET"
   read -r _join_token
   if [[ -z "$_join_token" ]]; then
     err "Join token is required"
@@ -180,7 +180,7 @@ _setup_remote_agent() {
   _default_name="$(hostname -s 2>/dev/null || hostname)"
   echo ""
   printf '%b\n' "  ${BOLD}Agent name${RESET} ${DIM}[${_default_name}]${RESET}"
-  printf '  %b>%b ' "$ACCENT" "$RESET"
+  printf '  %b›%b ' "$ACCENT" "$RESET"
   read -r _agent_name
   _agent_name="${_agent_name:-$_default_name}"
 
@@ -246,7 +246,7 @@ _setup_control_host() {
     source "$MUSTER_ROOT/lib/core/groups.sh"
     echo ""
     printf '%b\n' "  ${BOLD}Group name${RESET} ${DIM}(e.g. production, staging)${RESET}"
-    printf '  %b>%b ' "$ACCENT" "$RESET"
+    printf '  %b›%b ' "$ACCENT" "$RESET"
     local _grp_name=""
     read -r _grp_name
     if [[ -n "$_grp_name" ]]; then
@@ -257,7 +257,7 @@ _setup_control_host() {
   fi
 
   echo ""
-  printf '%b\n' "  ${GREEN}*${RESET} ${BOLD}Setup complete${RESET}"
+  printf '%b\n' "  ${GREEN}✓${RESET} ${BOLD}Setup complete${RESET}"
   echo ""
   printf '%b\n' "  ${DIM}Next steps:${RESET}"
   if [[ "$_transport" == "ssh" || "$_transport" == "both" ]]; then
@@ -301,7 +301,7 @@ _setup_control_cloud() {
   local _relay_args=""
   if [[ "$MENU_RESULT" == "Self-hosted relay" ]]; then
     printf '%b\n' "  ${BOLD}Relay URL${RESET} ${DIM}(e.g. https://relay.example.com)${RESET}"
-    printf '  %b>%b ' "$ACCENT" "$RESET"
+    printf '  %b›%b ' "$ACCENT" "$RESET"
     read -r _relay_args
     if [[ -z "$_relay_args" ]]; then
       err "Relay URL is required for a self-hosted relay"
@@ -387,7 +387,7 @@ _setup_deploy_target_intro() {
         elif command -v wget >/dev/null 2>&1; then
           bash <(wget -qO- https://raw.githubusercontent.com/Muster-dev/muster-fleet-cloud/main/install.sh) --agent --prefix "$_agent_prefix" </dev/tty
         else
-          printf '%b\n' "  ${RED}x${RESET} curl or wget required to install muster-agent"
+          printf '%b\n' "  ${RED}✗${RESET} curl or wget required to install muster-agent"
           printf '%b\n' "  ${DIM}Install manually:${RESET}"
           printf '%b\n' "    ${WHITE}curl -fsSL https://getmuster.dev/cloud | bash -s -- --agent${RESET}"
         fi
@@ -406,7 +406,7 @@ _setup_deploy_target_intro() {
     echo ""
     printf '%b\n' "  ${BOLD}${ACCENT_BRIGHT}muster${RESET} ${DIM}— SSH Deploy Target${RESET}"
     echo ""
-    printf '%b\n' "  ${GREEN}*${RESET} ${BOLD}SSH is ready to go${RESET}"
+    printf '%b\n' "  ${GREEN}✓${RESET} ${BOLD}SSH is ready to go${RESET}"
     echo ""
     printf '%b\n' "  ${DIM}Make sure SSH is enabled and the deploy user can access the project.${RESET}"
   fi
@@ -660,11 +660,18 @@ _setup_print_complete_summary() {
     _i=$((_i + 1))
   done
 
-  echo ""
-  printf '  %bNext:%b\n' "${ACCENT}" "${RESET}"
-  printf '    %bmuster deploy --dry-run%b   Preview the deploy plan\n' "${BOLD}" "${RESET}"
-  printf '    %bmuster deploy%b             Deploy all services\n' "${BOLD}" "${RESET}"
-  printf '    %bmuster%b                    Open the dashboard\n' "${BOLD}" "${RESET}"
+  next_hints \
+    "muster deploy --dry-run" "Preview the deploy plan" \
+    "muster deploy" "Deploy all services" \
+    "muster" "Open the dashboard (health, history, next step)" \
+    "@When you need it" "" \
+    "muster status" "Health of every service" \
+    "muster explain" "Why the last deploy failed, with a fix" \
+    "muster env init" "Config + encrypted secrets in the repo" \
+    "muster ci init github" "Deploy from GitHub Actions" \
+    "muster mcp install claude" "Let Claude/Cursor read status and logs" \
+    "muster cloud connect" "Pair this server with Fleet Cloud" \
+    "muster completion bash" "TAB completion (also zsh, fish)"
   return 0
 }
 
@@ -1277,18 +1284,18 @@ cmd_setup() {
         echo "  --order <list>        Comma-separated deploy order (default: services order)"
         echo "  --health <spec>       Per-service health: svc=type[:arg:arg] (repeatable)"
         echo "  --creds <spec>        Per-service credentials: svc=mode (repeatable)"
-        echo "  --remote <spec>       Per-service remote: svc=user@host[:port][:path] (repeatable)"
+        echo "  --remote <spec>       Per-service remote: svc=user@host[:port][:path]"
         echo "  --git-pull <spec>     Per-service git pull: svc[=remote:branch] (repeatable)"
-        echo "  --strategy <spec>     Per-service deploy strategy: svc=rolling|blue-green|canary"
-        echo "                        (repeatable; k8s services). With --update alone it switches"
-        echo "                        an existing service and regenerates its unedited hooks"
+        echo "  --strategy <spec>     Per-service strategy: svc=rolling|blue-green|canary"
+        echo "                        (k8s services). With --update alone it switches an"
+        echo "                        existing service and regenerates its unedited hooks"
         echo "  --namespace <ns>      Kubernetes namespace (default: default)"
         echo "  --name, -n <name>     Project name (default: directory basename)"
         echo "  --force, -f           Start over: regenerate muster.json and hooks"
         echo "                        (hooks you edited are backed up first)"
         echo "  --update, -u          Re-run on an existing project: add new services,"
         echo "                        keep your muster.json changes and edited hooks"
-        echo "  --dry-run             With --scan: show what setup would configure, write nothing"
+        echo "  --dry-run             With --scan: show what setup would do, write nothing"
         echo "  --json                With --scan --dry-run: print the preview as JSON"
         echo ""
         echo "Health spec examples:"
@@ -1793,7 +1800,7 @@ cmd_setup() {
                 _def_port="${_phr#*|}"
               fi
             fi
-            printf '\n  %b>%b Health endpoint [%s]: ' "${ACCENT}" "${RESET}" "${_def_ep}"
+            printf '\n  %b›%b Health endpoint [%s]: ' "${ACCENT}" "${RESET}" "${_def_ep}"
             read -r endpoint
             _setup_read_port "Port" "$_def_port"
             port_num="$_SRP_PORT"
@@ -1815,7 +1822,7 @@ cmd_setup() {
             health_display="tcp :${_final_port}"
             ;;
           Command)
-            printf '\n  %b>%b Health command: ' "${ACCENT}" "${RESET}"
+            printf '\n  %b›%b Health command: ' "${ACCENT}" "${RESET}"
             read -r health_cmd
             health_json="{\"type\":\"command\",\"command\":\"${health_cmd}\",\"timeout\":${_setup_health_timeout},\"enabled\":true}"
             health_display="command"
@@ -1830,7 +1837,7 @@ cmd_setup() {
         # Credentials
         _SETUP_CUR_SUMMARY=(
           ""
-          "  ${GREEN}*${RESET} Health: ${health_display}"
+          "  ${GREEN}✓${RESET} Health: ${health_display}"
           ""
           "  ${DIM}Credentials are used for secrets (API keys, tokens). Never stored in config.${RESET}"
           ""
@@ -1851,18 +1858,18 @@ cmd_setup() {
         local _def_branch="${_SCAN_GIT_BRANCH:-main}"
         _SETUP_CUR_SUMMARY=(
           ""
-          "  ${GREEN}*${RESET} Health: ${health_display}"
-          "  ${GREEN}*${RESET} Credentials: ${cred_choice}"
+          "  ${GREEN}✓${RESET} Health: ${health_display}"
+          "  ${GREEN}✓${RESET} Credentials: ${cred_choice}"
         )
         _setup_screen 4 "Configure ${svc} (${svc_index}/${#selected_services[@]})"
         menu_select "Auto git pull before deploy for ${svc}?" "No" "Yes"
         local gp_choice="$MENU_RESULT"
         local git_pull_json=""
         if [[ "$gp_choice" == "Yes" ]]; then
-          printf '\n  %b>%b Git remote [%s]: ' "${ACCENT}" "${RESET}" "$_def_remote"
+          printf '\n  %b›%b Git remote [%s]: ' "${ACCENT}" "${RESET}" "$_def_remote"
           local _gp_remote_in=""
           IFS= read -r _gp_remote_in
-          printf '  %b>%b Git branch [%s]: ' "${ACCENT}" "${RESET}" "$_def_branch"
+          printf '  %b›%b Git branch [%s]: ' "${ACCENT}" "${RESET}" "$_def_branch"
           local _gp_branch_in=""
           IFS= read -r _gp_branch_in
           [[ -z "$_gp_remote_in" ]] && _gp_remote_in="$_def_remote"
@@ -2216,7 +2223,7 @@ _setup_manual_flow() {
     local port_num=""
     case "$health_choice" in
       HTTP)
-        printf '\n  %b>%b Health endpoint [/health]: ' "${ACCENT}" "${RESET}"
+        printf '\n  %b›%b Health endpoint [/health]: ' "${ACCENT}" "${RESET}"
         read -r endpoint
         _setup_read_port "Port" "${_infra_port:-8080}"
         port_num="$_SRP_PORT"
@@ -2235,7 +2242,7 @@ _setup_manual_flow() {
         health_display="tcp :${_m_port}"
         ;;
       Command)
-        printf '\n  %b>%b Health command: ' "${ACCENT}" "${RESET}"
+        printf '\n  %b›%b Health command: ' "${ACCENT}" "${RESET}"
         read -r health_cmd
         health_json="{\"type\":\"command\",\"command\":\"${health_cmd}\",\"timeout\":10,\"enabled\":true}"
         health_display="command"
@@ -2250,7 +2257,7 @@ _setup_manual_flow() {
     # Credentials
     _SETUP_CUR_SUMMARY=(
       ""
-      "  ${GREEN}*${RESET} Health: ${health_display}"
+      "  ${GREEN}✓${RESET} Health: ${health_display}"
       ""
       "  ${DIM}Credentials are used for secrets (API keys, tokens). Never stored in config.${RESET}"
       ""
@@ -2269,18 +2276,18 @@ _setup_manual_flow() {
     # Git pull
     _SETUP_CUR_SUMMARY=(
       ""
-      "  ${GREEN}*${RESET} Health: ${health_display}"
-      "  ${GREEN}*${RESET} Credentials: ${cred_choice}"
+      "  ${GREEN}✓${RESET} Health: ${health_display}"
+      "  ${GREEN}✓${RESET} Credentials: ${cred_choice}"
     )
     _setup_screen 5 "Configure ${svc} (${svc_index}/${#selected_services[@]})"
     menu_select "Auto git pull before deploy for ${svc}?" "No" "Yes"
     local gp_choice="$MENU_RESULT"
     local git_pull_json=""
     if [[ "$gp_choice" == "Yes" ]]; then
-      printf '\n  %b>%b Git remote [origin]: ' "${ACCENT}" "${RESET}"
+      printf '\n  %b›%b Git remote [origin]: ' "${ACCENT}" "${RESET}"
       local _gp_remote_in=""
       IFS= read -r _gp_remote_in
-      printf '  %b>%b Git branch [main]: ' "${ACCENT}" "${RESET}"
+      printf '  %b›%b Git branch [main]: ' "${ACCENT}" "${RESET}"
       local _gp_branch_in=""
       IFS= read -r _gp_branch_in
       [[ -z "$_gp_remote_in" ]] && _gp_remote_in="origin"

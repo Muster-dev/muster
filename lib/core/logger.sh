@@ -36,18 +36,23 @@ debug() { [[ "$MUSTER_VERBOSE" != "true" ]] && return; printf '  %b%s%b %s\n' "$
 try_hint() { printf '    %bTry:%b %s\n' "$DIM" "$RESET" "$1"; }
 
 # "Next:" block after a successful action. Args: cmd desc [cmd desc ...]
-# Commands are padded to one column so the descriptions line up.
+# Commands are padded to one column so the descriptions line up. A pair
+# "@Title" "" starts another section (same column), e.g. "@Later" "".
 next_hints() {
   [[ "$MUSTER_QUIET" == "true" ]] && return 0
   (( $# < 2 )) && return 0
   local w=0 a i=1
   for a in "$@"; do
-    (( i % 2 == 1 && ${#a} > w )) && w=${#a}
+    (( i % 2 == 1 ))  && [[ "$a" != @* ]] && (( ${#a} > w )) && w=${#a}
     i=$(( i + 1 ))
   done
   printf '\n  %bNext:%b\n' "$BOLD" "$RESET"
   while (( $# >= 2 )); do
-    printf '    %s%*s  %b%s%b\n' "$1" $(( w - ${#1} )) "" "$DIM" "$2" "$RESET"
+    if [[ "$1" == @* ]]; then
+      printf '\n  %b%s:%b\n' "$BOLD" "${1#@}" "$RESET"
+    else
+      printf '    %s%*s  %b%s%b\n' "$1" $(( w - ${#1} )) "" "$DIM" "$2" "$RESET"
+    fi
     shift 2
   done
 }

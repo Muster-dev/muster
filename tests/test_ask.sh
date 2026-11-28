@@ -61,7 +61,7 @@ printf '#!/usr/bin/env bash\necho "starting with zebra-banana-42"\nexit 1\n' > .
 "$M" deploy api </dev/null >"$TMP/deploy.out" 2>&1 || true
 
 echo "  Failed non-interactive deploy hint"
-_test_contains "deploy prints 'Get help: muster ask'" "Get help: muster ask" "$(cat "$TMP/deploy.out")"
+_test_contains "deploy suggests muster ask" "or   muster ask" "$(cat "$TMP/deploy.out")"
 
 echo "  Preconditions"
 start_server normal

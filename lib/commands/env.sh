@@ -11,31 +11,38 @@ source "$MUSTER_ROOT/lib/core/env_store.sh"
 
 _env_usage() {
   cat <<'EOF'
-Usage: muster env <command> [options]
+Usage: muster env <command> [flags]
 
-  init [--from .env] [--envs a,b] [--recovery] [--yes]   start using muster env here
-  set KEY[=VALUE]… [--env E] [--secret|--config] [--type T] [--stdin] [-m MSG]
-                                    omit =VALUE for a hidden prompt (or pipe it)
-  get KEY [--env E] [--reveal]      secrets print as ‹secret:fingerprint› unless --reveal
-  unset KEY… [--env E] [-m MSG]
-  list [--env E] [--show-values] [--json]
-  diff <envA> <envB> [--json]       secrets compared without printing them
-  edit [--env E]                    edit config + secrets in $EDITOR (temp file, wiped)
-  history [KEY] [--env E] [--json]  who changed what (never secret values)
-  check [--env E] [--strict] [--no-decrypt] [--fail-on-stale] [--json]   CI gate
-  pull [--env E] [--to .env] [--format dotenv|json] [--force]   write a gitignored file
-  example [--to .env.example]       generate .env.example from the schema
-  codegen ts|py|go|all [--out PATH] typed, zero-dependency readers
-  keygen [--ci NAME --envs a,b]     create your key (or a CI key, printed once)
-  recipient list|add|remove|sync    who can decrypt which environment
-  rekey [--env E]                   new data key, every value re-encrypted
-  guard install|check [--staged]    pre-commit hook that blocks plaintext secrets
+Config and encrypted secrets, committed with the repo.
 
-  muster run [--env E] [--override] -- <cmd…>   run with the env injected (no file written)
-  muster flag set|get|list|toggle|reset          feature flags (see: muster flag help)
+Commands:
+  init      Start using muster env here
+            [--from .env] [--envs a,b] [--recovery] [--yes]
+  set       Set KEY[=VALUE]… (no =VALUE: hidden prompt, or pipe it)
+            [--env E] [--secret|--config] [--type T] [--stdin] [-m MSG]
+  get       Print KEY (secrets show as ‹secret:fp›) [--env E] [--reveal]
+  unset     Remove KEY… [--env E] [-m MSG]
+  list      Keys and sources [--env E] [--show-values] [--json]
+  diff      Compare <envA> <envB>; secrets compared, never printed [--json]
+  edit      Edit config + secrets in $EDITOR (temp file, wiped) [--env E]
+  history   Who changed what, never values [KEY] [--env E] [--json]
+  check     CI gate: required keys, types, MAC
+            [--env E] [--strict] [--no-decrypt] [--fail-on-stale] [--json]
+  pull      Write a gitignored file
+            [--env E] [--to .env] [--format dotenv|json] [--force]
+  example   Generate .env.example from the schema [--to FILE]
+  codegen   Typed, zero-dependency readers: ts|py|go|all [--out PATH]
+  keygen    Create your key, or a CI key [--ci NAME --envs a,b]
+  recipient Who can decrypt which env: list|add|remove|sync
+  rekey     New data key, every value re-encrypted [--env E]
+  guard     Pre-commit hook blocking plaintext secrets: install|check
 
-Environment: MUSTER_ENV selects the env (default: muster.json env.default_env, else local).
-CI: set MUSTER_ENV_KEY to a CI key from `muster env keygen --ci NAME`.
+Related:
+  muster run [--env E] -- <cmd…>   Run with the env injected (nothing written)
+  muster flag --help               Feature flags
+
+MUSTER_ENV picks the env (default: env.default_env in muster.json, else local).
+CI: set MUSTER_ENV_KEY to a key from `muster env keygen --ci NAME`.
 EOF
 }
 
@@ -246,12 +253,13 @@ _env_cmd_init() {
 
   _env_history_append "$root" <<<"$(jq -nc --arg e "$envs" '{action: "init", envs: ($e | split(","))}')"
 
-  printf '\n  Next:\n'
-  printf '    muster env set DATABASE_URL          %b# hidden prompt, stored encrypted%b\n' "$DIM" "$RESET"
-  printf '    muster env set PORT=3000             %b# plain config%b\n' "$DIM" "$RESET"
-  printf '    muster run -- npm run dev            %b# run with it injected%b\n' "$DIM" "$RESET"
-  printf '    muster env check                     %b# in CI%b\n' "$DIM" "$RESET"
-  printf '    muster env codegen ts                %b# typed reader for your app%b\n\n' "$DIM" "$RESET"
+  next_hints \
+    "muster env set DATABASE_URL" "Hidden prompt, stored encrypted" \
+    "muster env set PORT=3000" "Plain config" \
+    "muster run -- npm run dev" "Run with it injected" \
+    "muster env check" "In CI" \
+    "muster env codegen ts" "Typed reader for your app"
+  echo ""
 }
 
 _env_init_recovery() {
@@ -1284,9 +1292,13 @@ cmd_run() {
       --override) override=true; shift ;;
       --) shift; break ;;
       -h | --help)
-        printf 'Usage: muster run [--env E] [--override] -- <command…>\n'
-        printf '  Runs the command with config, decrypted secrets and MUSTER_FLAG_* in its\n'
-        printf '  environment. Nothing is written to disk. Existing env vars win unless --override.\n'
+        printf 'Usage: muster run [--env E] [--override] -- <command…>\n\n'
+        printf 'Run a command with config, decrypted secrets and MUSTER_FLAG_* in its\n'
+        printf 'environment. Nothing is written to disk.\n\n'
+        printf 'Flags:\n'
+        printf '  --env E       Environment (default: MUSTER_ENV, env.default_env, local)\n'
+        printf '  --override    Store values win over variables already set\n\n'
+        printf 'Example:\n  muster run --env staging -- npm start\n'
         return 0
         ;;
       -*) err "Unknown option: $1 (put the command after --)"; return 1 ;;

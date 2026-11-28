@@ -152,6 +152,18 @@ cmd_status() {
   local services
   services=$(config_services)
 
+  # Human mode: one aligned column for the status word (readable without colour)
+  local _st_w=12 _st_n
+  if [[ "$_json_mode" == "false" ]] && has_cmd jq; then
+    _st_n=$(jq -r '[.services | to_entries[] | (.value.name // .key) | length] | max // 12' "$CONFIG_FILE" 2>/dev/null)
+    [[ "$_st_n" =~ ^[0-9]+$ ]] && _st_w=$_st_n
+  fi
+  local _st_ok=0 _st_bad=0 _st_off=0 _st_bad_svc=""
+  # Args: icon colour name remote-tag label label-colour
+  _status_line() {
+    printf '  %b%s%b %s%*s  %b%s%b%b\n' "$2" "$1" "${RESET}" "$3" $(( _st_w - ${#3} )) "" "$6" "$5" "${RESET}" "$4"
+  }
+
   # JSON mode: collect results, print at end
   local _json_first=true
   if [[ "$_json_mode" == "true" ]]; then
@@ -187,7 +199,8 @@ cmd_status() {
           printf '%s:{"name":%s,"status":"blocked","health_type":"","detail":"health hook blocked by security check (muster hooks status --json)"%s}' \
             "$(_json_str "$svc")" "$(_json_str "$name")" "$(_status_json_extra "$svc" "$project_dir")"
         else
-          printf '  %b!%b %s: %bhook blocked by security check%b\n' "${YELLOW}" "${RESET}" "$name" "${DIM}" "${RESET}"
+          _status_line "!" "${YELLOW}" "$name" "" "blocked (hook needs approval: muster hooks approve ${svc})" "${YELLOW}"
+          _st_bad=$(( _st_bad + 1 ))
         fi
         continue
       fi
@@ -220,7 +233,8 @@ cmd_status() {
         printf '%s:{"name":%s,"status":"disabled","health_type":%s,"detail":"health check disabled"%s}' \
           "$(_json_str "$svc")" "$(_json_str "$name")" "$(_json_str "$health_type")" "$(_status_json_extra "$svc" "$project_dir")"
       else
-        printf '  %b○%b %s%s %b(disabled)%b\n' "${GRAY}" "${RESET}" "$name" "$_remote_tag" "${DIM}" "${RESET}"
+        _status_line "○" "${GRAY}" "$name" "$_remote_tag" "disabled" "${DIM}"
+        _st_off=$(( _st_off + 1 ))
       fi
     elif [[ "$_has_health_hook" == "true" ]]; then
       # Export k8s env vars for health hook
@@ -233,7 +247,8 @@ cmd_status() {
         done <<< "$_k8s_env"
       fi
 
-      if [[ "$_json_mode" == "false" ]]; then
+      # Spinner only where it animates; piped output gets just the result line
+      if [[ "$_json_mode" == "false" && "${MUSTER_ANSI:-true}" == "true" && "${MUSTER_MINIMAL:-false}" != "true" ]]; then
         start_spinner "Checking ${name}..."
       fi
       local _health_ok=false
@@ -269,11 +284,14 @@ cmd_status() {
       else
         if [[ "$_health_ok" == "true" ]]; then
           stop_spinner
-          printf '  %b●%b %s%s\n' "${GREEN}" "${RESET}" "$name" "$_remote_tag"
+          _status_line "●" "${GREEN}" "$name" "$_remote_tag" "healthy" "${GREEN}"
+          _st_ok=$(( _st_ok + 1 ))
           _status_rollout_lines "$svc" "$project_dir"
         else
           stop_spinner
-          printf '  %b●%b %s%s\n' "${RED}" "${RESET}" "$name" "$_remote_tag"
+          _status_line "●" "${RED}" "$name" "$_remote_tag" "unhealthy" "${RED}"
+          _st_bad=$(( _st_bad + 1 ))
+          [[ -z "$_st_bad_svc" ]] && _st_bad_svc="$svc"
           _status_rollout_lines "$svc" "$project_dir"
           # Plain-words reason from the rules engine (wrong port, 5xx, ...)
           declare -F hints_health >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/hints.sh"
@@ -289,7 +307,8 @@ cmd_status() {
         printf '%s:{"name":%s,"status":"no_health_check","health_type":"","detail":"no health hook"%s}' \
           "$(_json_str "$svc")" "$(_json_str "$name")" "$(_status_json_extra "$svc" "$project_dir")"
       else
-        printf '  %b○%b %s%s %b(no health check)%b\n' "${GRAY}" "${RESET}" "$name" "$_remote_tag" "${DIM}" "${RESET}"
+        _status_line "○" "${GRAY}" "$name" "$_remote_tag" "no health check" "${DIM}"
+        _st_off=$(( _st_off + 1 ))
       fi
     fi
   done <<< "$services"
@@ -297,6 +316,16 @@ cmd_status() {
   if [[ "$_json_mode" == "true" ]]; then
     printf '}}\n'
   else
+    echo ""
+    local _st_sum="${_st_ok} healthy"
+    (( _st_bad > 0 )) && _st_sum="${_st_sum} · ${_st_bad} unhealthy"
+    (( _st_off > 0 )) && _st_sum="${_st_sum} · ${_st_off} not checked"
+    if (( _st_bad > 0 )); then
+      warn "$_st_sum"
+      try_hint "muster logs ${_st_bad_svc} --tail 50   or   muster explain ${_st_bad_svc}"
+    else
+      ok "$_st_sum"
+    fi
     echo ""
   fi
 }

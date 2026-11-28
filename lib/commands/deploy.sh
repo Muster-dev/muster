@@ -154,7 +154,7 @@ _deploy_fmt_dur() {
 #      were rolled back, or failed their health check
 # Args: json(true|false) project_dir total_seconds
 _deploy_summary() {
-  local json="$1" project_dir="$2" total_s="$3"
+  local json="$1" project_dir="$2" total_s="$3" final="${4:-}"
   local n=${#_DR_SVC[@]}
   local deployed=0 failed=0 skipped=0 rolled=0 errors=0 not_run=0 paused=0
   local i=0
@@ -199,7 +199,8 @@ _deploy_summary() {
     i=$(( i + 1 ))
   done
 
-  echo ""
+  # The per-service loop already ended with a blank line
+  [[ "$final" == "final" ]] || echo ""
   printf '  %b%-*s  %-*s  %6s  %s%b\n' "${DIM}" "$w_name" "Service" "$w_res" "Result" "Time" "Health" "${RESET}"
   i=0
   while (( i < n )); do
@@ -231,6 +232,21 @@ _deploy_summary() {
 
   if (( rc == 0 )); then
     ok "${parts} in $(_deploy_fmt_dur "$total_s")"
+    if [[ "$final" == "final" ]]; then
+      if (( paused > 0 )); then
+        local _ps="" _pi=0
+        while (( _pi < n )); do
+          [[ "${_DR_RESULT[$_pi]}" == "paused" ]] && { _ps="${_DR_SVC[$_pi]}"; break; }
+          _pi=$(( _pi + 1 ))
+        done
+        next_hints "muster rollout status ${_ps}" "Versions and traffic share" \
+          "muster promote ${_ps}" "Continue the rollout" \
+          "muster abort ${_ps}" "Back to the stable version"
+      else
+        next_hints "muster status" "Health of every service" \
+          "muster history" "What was deployed, when, by whom"
+      fi
+    fi
   else
     local logs=()
     i=0
@@ -249,6 +265,13 @@ _deploy_summary() {
       done
     else
       err "${parts} in $(_deploy_fmt_dur "$total_s")"
+    fi
+    if [[ "$final" == "final" ]]; then
+      if [[ "$(global_config_get assistant 2>/dev/null)" == "off" ]]; then
+        try_hint "muster explain   (why it failed, with a fix)"
+      else
+        try_hint "muster explain   (why it failed, with a fix)   or   muster ask"
+      fi
     fi
   fi
   return $rc
@@ -608,7 +631,7 @@ _deploy_main() {
         echo "  muster deploy --from web   Resume the deploy from web onwards"
         echo "  muster deploy api --strategy canary   Canary this deploy"
         echo "  muster deploy api --no-wait --json    Start a rollout from CI, promote later"
-        echo "  muster deploy fleet test   Deploy a fleet group (shortcut for muster group deploy)"
+        echo "  muster deploy fleet prod   Deploy a project group (= muster group deploy)"
         return 0
         ;;
       --dry-run) dry_run=true; shift ;;
@@ -1776,8 +1799,7 @@ ${_k8s_env_lines}"
             _service_lock_release "$project_dir" "$svc"
             _deploy_record "$svc" "$name" "failed" "$(( $(date +%s) - _svc_t0 ))" "-" "$_svc_log" "true"
             _deploy_record_remaining "$current" "${services[@]}"
-            _deploy_summary false "$project_dir" "$(( $(date +%s) - _deploy_t0 ))"
-            [[ "$(global_config_get assistant 2>/dev/null)" == "off" ]] || printf '  %bGet help: muster ask%b\n' "${DIM}" "${RESET}"
+            _deploy_summary false "$project_dir" "$(( $(date +%s) - _deploy_t0 ))" final
             _deploy_end
             return 1
           fi
@@ -1915,7 +1937,7 @@ ${_k8s_env_lines}"
     info "[DRY-RUN] Deploy plan complete — no changes made"
     echo ""
   else
-    _deploy_summary false "$project_dir" "$_elapsed" || _final_rc=1
+    _deploy_summary false "$project_dir" "$_elapsed" final || _final_rc=1
     echo ""
   fi
 
