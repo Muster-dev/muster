@@ -335,7 +335,7 @@ case "${1:-}" in
     source "$MUSTER_ROOT/lib/commands/history.sh"
     cmd_history "$@"
     ;;
-  insights|stats)
+  insights)
     shift
     source "$MUSTER_ROOT/lib/commands/insights.sh"
     cmd_insights "$@"

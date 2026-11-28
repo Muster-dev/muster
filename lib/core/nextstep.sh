@@ -5,13 +5,14 @@
 # _next_step PROJECT_DIR
 #   Sets NEXT_STEP_TEXT   (what to show, "" when nothing to suggest)
 #        NEXT_STEP_ACTION (dashboard action that Enter should run, may be "")
-#        NEXT_STEP_KIND   (failure|rollout|approval|lock|env|first_deploy|update|ok|"")
-#        NEXT_STEP_SERVICE (service the step is about: rollout; else "")
+#        NEXT_STEP_KIND   (failure|rollout|approval|lock|env|first_deploy|perf|update|ok|"")
+#        NEXT_STEP_SERVICE (service the step is about: rollout, perf; else "")
 #        NEXT_STEP_CMD    (the CLI command it stands for, may be "")
 #
 # shellcheck disable=SC2034
 # Priority: recent failure > paused rollout > hooks need approval >
-#           stale lock > failing env check > no deploys yet > update.
+#           stale lock > failing env check > no deploys yet >
+#           deploys got much slower this week > update.
 
 # "5m ago" for an epoch timestamp
 _next_step_ago() {
@@ -187,7 +188,18 @@ _next_step() {
     return 0
   fi
 
-  # 7. Update available
+  # 7. A service's deploys got >= 30% slower this week (lib/core/insights.sh)
+  if [[ -n "${MUSTER_ROOT:-}" ]] && { declare -F _insights_trend_alert >/dev/null 2>&1 \
+      || source "$MUSTER_ROOT/lib/core/insights.sh" 2>/dev/null; } && _insights_trend_alert "$dir"; then
+    NEXT_STEP_TEXT="Deploys of ${INSIGHTS_ALERT_SVC} got ${INSIGHTS_ALERT_PCT}% slower this week — see muster insights ${INSIGHTS_ALERT_SVC}"
+    NEXT_STEP_ACTION="Insights"
+    NEXT_STEP_KIND="perf"
+    NEXT_STEP_SERVICE="$INSIGHTS_ALERT_SVC"
+    NEXT_STEP_CMD="muster insights ${INSIGHTS_ALERT_SVC}"
+    return 0
+  fi
+
+  # 8. Update available
   if [[ "${MUSTER_UPDATE_AVAILABLE:-false}" == "true" ]]; then
     local v=""
     [[ -n "${_MUSTER_LATEST_TAG:-}" ]] && v=" (${_MUSTER_LATEST_TAG})"

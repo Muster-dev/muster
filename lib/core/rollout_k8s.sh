@@ -800,7 +800,9 @@ _ro_bg_rollback() {
     | .candidate_version = $o.sv | .candidate_image = $o.si
     | .stable_deployment = (.deployment + "-" + $o.p) | .previous_deployment = (.deployment + "-" + $o.a)'
   _ro_ev_shift 100 0 0
-  _ro_history "rollback" "ok" "$(_ro_st stable_version)" "$(_ro_st stable_image)"
+  # Stable-version snapshot (what rollback returns to), not a real rollback:
+  # marked so insights doesn't count it
+  _HISTORY_SNAPSHOT=1 _ro_history "rollback" "ok" "$(_ro_st stable_version)" "$(_ro_st stable_image)"
   return 0
 }
 

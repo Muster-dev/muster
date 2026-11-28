@@ -1328,7 +1328,7 @@ ${_k8s_env_lines}"
         fi
         # Written after the health check so the event carries its timing
         _PERF_HEALTH_STATUS="$_svc_health"
-        _history_log_event "$svc" "deploy" "ok" "" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
+        _history_log_event "$svc" "deploy" "ok" "$(_git_current_sha 2>/dev/null)" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
       else
         _svc_result="failed"
         if (( _deploy_rc == 124 )); then

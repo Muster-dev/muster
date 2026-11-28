@@ -23,6 +23,7 @@ _history_log_event() {
   [[ -n "$version" ]] && extra="${extra},\"version\":$(_json_str "$version")"
   [[ -n "$image" ]] && extra="${extra},\"image\":$(_json_str "$image")"
   [[ -n "$strategy" ]] && extra="${extra},\"strategy\":$(_json_str "$strategy")"
+  [[ "${_HISTORY_SNAPSHOT:-}" == "1" ]] && extra="${extra},\"snapshot\":true"
   # Phase timing for the service being deployed (lib/core/perf.sh): duration,
   # exit_code, phases, cache, rollout_steps — additive, deploy events only
   if [[ "$action" == "deploy" && "${_PERF_ON:-false}" == "true" ]] && declare -F _perf_event_json >/dev/null 2>&1; then
