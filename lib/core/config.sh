@@ -442,12 +442,18 @@ config_set() {
   fi
 }
 
-# Return k8s env vars for a service (from deploy.json .services.<svc>.k8s)
+# Return hook env vars for a service: MUSTER_DEPLOY_TIMEOUT (any stack), then
+# the k8s ones (from .services.<svc>.k8s)
 # Outputs MUSTER_K8S_DEPLOYMENT=name, MUSTER_K8S_NAMESPACE=ns, MUSTER_K8S_SERVICE=svc
 # Usage: k8s_env_for_service "api"
 k8s_env_for_service() {
   local svc="$1"
-  local deployment namespace
+  local deployment namespace deploy_timeout
+  # Every stack's hooks can read the timeout (docs/deploy/deploy.md)
+  deploy_timeout=$(config_get ".services.${svc}.deploy_timeout")
+  if [[ -n "$deploy_timeout" && "$deploy_timeout" != "null" ]]; then
+    echo "MUSTER_DEPLOY_TIMEOUT=${deploy_timeout}"
+  fi
   deployment=$(config_get ".services.${svc}.k8s.deployment")
   namespace=$(config_get ".services.${svc}.k8s.namespace")
   [[ "$deployment" == "null" || -z "$deployment" ]] && return
@@ -457,11 +463,6 @@ k8s_env_for_service() {
   # K8s names use hyphens, not underscores
   local _k8s_svc="${svc//_/-}"
   echo "MUSTER_K8S_SERVICE=${_k8s_svc}"
-  local deploy_timeout
-  deploy_timeout=$(config_get ".services.${svc}.deploy_timeout")
-  if [[ -n "$deploy_timeout" && "$deploy_timeout" != "null" ]]; then
-    echo "MUSTER_DEPLOY_TIMEOUT=${deploy_timeout}"
-  fi
   # Service that carries the traffic (blue-green/canary hooks), when set
   local traffic_svc
   traffic_svc=$(config_get ".services.${svc}.k8s.service")

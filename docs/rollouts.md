@@ -374,7 +374,7 @@ Phase 1 follows the internal design spec, with these deliberate changes:
   `max_failures`. `analysis.interval_seconds` accepts 1-300 (spec: 5-300).
 - `promote`, `abort` and `rollout status` live in one file,
   `lib/commands/rollout.sh`. `rollout pause|resume|init|history`, `--steps` /
-  `--pause` deploy flags, fleet rollout commands, muster-tui and the
-  Assistant/MCP tools are not part of this phase.
+  `--pause` deploy flags and fleet rollout commands are not part of this
+  phase (muster-tui, the Assistant and MCP tools shipped in 0.8).
 - Version roles: `stable`, `canary`, `candidate` (blue-green preview colour
   and the newest ReplicaSet of a rolling update).
