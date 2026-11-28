@@ -6,11 +6,16 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MUSTER_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 source "$SCRIPT_DIR/test_helpers.sh"
+source "$SCRIPT_DIR/mock_helpers.sh"
 
 TMPDIR=$(mktemp -d)
 export HOME="${TMPDIR}/home"
 mkdir -p "$HOME"
-trap 'rm -rf "$TMPDIR"' EXIT
+# docker is a fake that's installed and running: whether the machine has
+# docker must not change what setup asks (a missing docker adds an install
+# prompt in a TTY).
+_mock_init
+trap 'rm -rf "$TMPDIR"; _mock_cleanup' EXIT
 
 # ────────────────────────────────────────
 echo "  Setup --scan — 3-service Docker Compose project"
@@ -169,39 +174,27 @@ EOF
   printf 'FROM node:20\nEXPOSE 3000\n' > "${PROJ_INT1}/web/Dockerfile"
   printf '{"name":"web"}\n' > "${PROJ_INT1}/web/package.json"
 
+  # Print the PTY transcript when a run didn't finish, so CI logs show why.
+  _pty_explain() {
+    [[ -f "$1" ]] && return 0
+    printf '    pty transcript:\n' >&2
+    printf '%s\n' "$2" | sed 's/^/    | /' >&2
+  }
+
+  # Runs `muster setup` in a PTY, answering each "Choose [" prompt in turn.
+  # Args: project-dir answer... (all prompts must be menus)
+  _pty_setup() {
+    local dir="$1" steps=() a
+    shift
+    for a in "$@"; do steps[${#steps[@]}]="Choose [=>${a}\n"; done
+    python3 "$SCRIPT_DIR/pty_drive.py" "$dir" 60 "${steps[@]}" -- \
+      env HOME="$PTY_HOME" MUSTER_MINIMAL=true TERM=dumb \
+      "$MUSTER_ROOT/bin/muster" --no-verify setup 2>&1 || true
+  }
+
   # First run (no saved machine_role): 2 prompts — 1 (Just this machine), 1 (Create it)
-  _pty_out1=$(python3 -c '
-import os, pty, select, subprocess, sys, time
-master, slave = pty.openpty()
-env = os.environ.copy()
-env["HOME"] = sys.argv[1]
-env["MUSTER_MINIMAL"] = "true"
-env["TERM"] = "dumb"
-p = subprocess.Popen([sys.argv[2], "--no-verify", "setup"], cwd=sys.argv[3], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
-os.close(slave)
-answers = [b"1\n", b"1\n"]
-ans_i = 0
-out = b""
-deadline = time.time() + 15
-while time.time() < deadline:
-    r, _, _ = select.select([master], [], [], 0.2)
-    if r:
-        try:
-            chunk = os.read(master, 4096)
-            if not chunk:
-                break
-            out += chunk
-            if ans_i < len(answers) and b"Choose [" in out.split(b"\n")[-1]:
-                os.write(master, answers[ans_i])
-                ans_i += 1
-        except OSError:
-            break
-    if p.poll() is not None:
-        break
-os.close(master)
-p.wait(timeout=5)
-sys.stdout.write(out.decode("utf-8", "replace"))
-' "$PTY_HOME" "$MUSTER_ROOT/bin/muster" "$PROJ_INT1")
+  _pty_out1=$(_pty_setup "$PROJ_INT1" 1 1)
+  _pty_explain "${PROJ_INT1}/muster.json" "$_pty_out1"
 
   _test_file_exists "interactive quick path creates muster.json" "${PROJ_INT1}/muster.json"
   _test_contains "interactive summary shows Found 3 services" "Found 3 services" "$_pty_out1"
@@ -221,41 +214,30 @@ services:
   api: { build: ./api, ports: ["8080:8080"] }
   redis: { image: "redis:7" }
 EOF
-  _pty_out2=$(python3 -c '
-import os, pty, select, subprocess, sys, time
-master, slave = pty.openpty()
-env = os.environ.copy()
-env["HOME"] = sys.argv[1]
-env["MUSTER_MINIMAL"] = "true"
-env["TERM"] = "dumb"
-p = subprocess.Popen([sys.argv[2], "--no-verify", "setup"], cwd=sys.argv[3], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
-os.close(slave)
-answers = [b"1\n"]
-ans_i = 0
-out = b""
-deadline = time.time() + 15
-while time.time() < deadline:
-    r, _, _ = select.select([master], [], [], 0.2)
-    if r:
-        try:
-            chunk = os.read(master, 4096)
-            if not chunk:
-                break
-            out += chunk
-            if ans_i < len(answers) and b"Choose [" in out.split(b"\n")[-1]:
-                os.write(master, answers[ans_i])
-                ans_i += 1
-        except OSError:
-            break
-    if p.poll() is not None:
-        break
-os.close(master)
-p.wait(timeout=5)
-sys.stdout.write(out.decode("utf-8", "replace"))
-' "$PTY_HOME" "$MUSTER_ROOT/bin/muster" "$PROJ_INT2")
+  _pty_out2=$(_pty_setup "$PROJ_INT2" 1)
+  _pty_explain "${PROJ_INT2}/muster.json" "$_pty_out2"
 
   _test_file_exists "subsequent interactive quick path completes in 1 prompt" "${PROJ_INT2}/muster.json"
   _test_eq "subsequent run infers redis default port 6379" "6379" "$(jq -r '.services.redis.health.port' "${PROJ_INT2}/muster.json")"
+
+  # docker missing with a package manager around: setup offers to install it
+  # ([y/N]); declining keeps going to the summary.
+  PROJ_INT3="${TMPDIR}/int-proj-3"
+  mkdir -p "${PROJ_INT3}/api"
+  printf 'services:\n  api: { build: ./api, ports: ["8080:8080"] }\n' > "${PROJ_INT3}/docker-compose.yml"
+  _saved_path="$PATH"
+  _mock_cmd brew 'exit 0'
+  _mock_missing docker
+  _pty_out3=$(python3 "$SCRIPT_DIR/pty_drive.py" "$PROJ_INT3" 60 "Run it? [y/N]=>n\n" "Choose [=>1\n" -- \
+    env HOME="$PTY_HOME" MUSTER_MINIMAL=true TERM=dumb \
+    "$MUSTER_ROOT/bin/muster" --no-verify setup 2>&1 || true)
+  export PATH="$_saved_path"
+  rm -f "${MOCK_BIN:?}/brew"
+  _mock_cmd docker 'exit 0'
+  _pty_explain "${PROJ_INT3}/muster.json" "$_pty_out3"
+  _test_contains "missing docker offers an install" "isn't installed" "$_pty_out3"
+  _test_contains "declined install is skipped" "Skipped." "$_pty_out3"
+  _test_file_exists "setup completes after declining the docker install" "${PROJ_INT3}/muster.json"
 fi
 
 _test_summary

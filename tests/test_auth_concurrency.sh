@@ -18,7 +18,7 @@ cd "$TMP/proj"
 "$M" setup --services api --stack bare --health api=none --name conc --force >/dev/null 2>&1
 
 # First token can be created without auth
-token=$("$M" auth create tui --scope admin 2>/dev/null | awk '/Token:/ {print $2; exit}')
+token=$("$M" auth create tui --scope admin 2>/dev/null | awk '/Token:/ && !t {t = $2} END {print t}')
 _test "created a token" test -n "$token"
 "$M" auth create other --scope read >/dev/null 2>&1 || true
 before=$(jq '.tokens | length' "$HOME/.muster/tokens/auth.json")

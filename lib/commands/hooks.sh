@@ -266,8 +266,8 @@ _hooks_service_detail() {
 
       # Permissions + last modified
       local _perms _modified
-      _perms=$(stat -f '%Sp' "$_hp" 2>/dev/null || stat -c '%A' "$_hp" 2>/dev/null || echo "?")
-      _modified=$(stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$_hp" 2>/dev/null || stat -c '%y' "$_hp" 2>/dev/null | cut -d. -f1 || echo "?")
+      _perms=$(stat -c '%A' "$_hp" 2>/dev/null || stat -f '%Sp' "$_hp" 2>/dev/null || echo "?")
+      _modified=$({ stat -c '%y' "$_hp" 2>/dev/null || stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$_hp" 2>/dev/null || echo "?"; } | cut -d. -f1)
 
       if [[ -x "$_hp" ]]; then
         printf '%b' "  ${GREEN}✓${RESET} ${BOLD}${_h}.sh${RESET}"
