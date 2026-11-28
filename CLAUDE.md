@@ -45,6 +45,9 @@ muster restart <svc>   # restart without redeploying (restart.sh / kubectl / com
 muster hooks status --json     # per-file hook approval state
 muster hooks approve --yes [svc] --json  # approve pending hooks without a prompt
 muster history     # show deploy/rollback event log
+muster insights [svc] [--days N]   # deploy times, trends, phase breakdown, ranked speed-ups
+muster insights --json         # machine-readable (muster-tui, dashboard)
+muster insights --fix [--yes]  # apply safe fixes (missing .dockerignore entries)
 muster history --all           # show full history (not just recent)
 muster history api             # show history for one service
 muster doctor      # run project diagnostics (6 categories)
@@ -119,9 +122,9 @@ muster/
 ├── bin/muster                     ← entry point (routes commands, startup integrity check)
 ├── bin/muster-mcp                 ← MCP server (stdio; 2026-07-28 + initialize-era; tools call `muster … --json`)
 ├── action.yml + action/           ← GitHub Action (uses: Muster-dev/muster@v0): install.sh, install-tunnel.sh, setup-ssh.sh, run.sh (→ muster ci run), cleanup.sh
-├── lib/core/                      ← config, colors, logger, platform, utils, engine (JSON helpers), scanner, credentials, remote, k8s_diag, updater, build_context, fleet, cloud, groups, app_verify, payload_sign, trust, hook_security, relay_guard, redact, assistant, hints, preflight, suggest, nextstep, setup_txn, ci, env_store, rollout (+rollout_k8s)
+├── lib/core/                      ← config, colors, logger, platform, utils, engine (JSON helpers), scanner, credentials, remote, k8s_diag, updater, build_context, fleet, cloud, groups, app_verify, payload_sign, trust, hook_security, relay_guard, redact, assistant, hints, preflight, suggest, nextstep, setup_txn, ci, env_store, rollout (+rollout_k8s), perf, insights
 ├── lib/tui/                       ← menu, checklist, spinner, progress, streambox, dashboard, order
-├── lib/commands/                  ← mcp (install/doctor/serve), setup (+setup_scan, setup_strategy), deploy, rollout (status/promote/abort), dev, status, logs (+logs_api), rollback (+rollback_json), restart, history, doctor, cleanup, settings, uninstall, fleet, fleet_deploy, fleet_sync, fleet_agent, fleet_remote (test --json/logs/restart/history), group, verify, auth, trust, hooks (+hooks_api), diff, addon, projects, ask, cloud, explain, ci, env (+env_guard, env_codegen; also `muster run`), flag
+├── lib/commands/                  ← mcp (install/doctor/serve), setup (+setup_scan, setup_strategy), deploy, rollout (status/promote/abort), dev, status, logs (+logs_api), rollback (+rollback_json), restart, history, insights, doctor, cleanup, settings, uninstall, fleet, fleet_deploy, fleet_sync, fleet_agent, fleet_remote (test --json/logs/restart/history), group, verify, auth, trust, hooks (+hooks_api), diff, addon, projects, ask, cloud, explain, ci, env (+env_guard, env_codegen; also `muster run`), flag
 ├── lib/agent/muster-agent.sh     ← standalone fleet monitoring daemon (no lib dependencies)
 ├── lib/skills/manager.sh          ← skill lifecycle (reads name from skill.json)
 ├── templates/deploy.example.json  ← example config
@@ -134,6 +137,7 @@ muster/
 ├── docs/env.md                    ← muster env / run / flag: quickstart, security model, roadmap
 ├── docs/ENGINE-API.md             ← --json contract (every command/event shape; muster-tui relies on it)
 ├── docs/rollouts.md               ← blue-green / canary / version visibility (config, commands, k8s mechanics)
+├── docs/insights.md               ← deploy timing, analytics, speed-up rules
 ├── docs/troubleshooting.md        ← generated from the rule table (make docs)
 ├── docs/fleet/fleet.md            ← fleet deployment guide
 ├── docs/skills/skills.md          ← skill authoring guide
@@ -256,10 +260,14 @@ Per-service `"strategy"` in muster.json (`rolling` default, `blue-green`, `canar
 - Doctor reuses the preflight checks (Deploy Readiness) and groups its output as **Needs attention / Fine**. `--fix` applies safe fixes and asks before the rest.
 - Adding a rule: add `_hr …` in the right priority spot and a fixture `tests/fixtures/hints/<id>__<name>.log`, then run `make docs`. `tests/test_hints.sh` checks every rule has a docs section.
 
+## Deploy Insights
+
+`lib/core/perf.sh` times each service deploy (`_perf_svc_begin`, `_perf_start/_perf_stop PREFLIGHT|GIT|HOOK|HEALTH|ROLLOUT`, `_perf_scan_log` parses build/cache/pull signals from the hook log, `_perf_ro_step` is called from `_ro_ev_step`). `_history_log_event` appends `_perf_event_json` (run_id, duration, exit_code, health, failed_phase, phases, cache, rollout_steps) to `deploy` events while `_PERF_ON` — additive fields, documented in docs/ENGINE-API.md "Deploy timing fields". Rolling deploys write the ok event after the health check (`_deploy_ok_event`, before any menu). `lib/core/insights.sh`: rule table `_ir id title`, facts (`_insights_facts`: Dockerfile COPY-before-install, .dockerignore, build_context overlaps, muster.json), one jq program `_INSIGHTS_JQ` (single-quoted: no apostrophes) → stats + ranked suggestions; `_insights_trend_alert` feeds Next step (kind `perf`, action `Insights`, cached in `.muster/logs/.insights_alert`). `lib/commands/insights.sh` renders (80 cols, UTF-8/ASCII glyphs, `--minimal` plain) and runs `--fix`. Doctor has a Performance category. Adding a rule: `_ir`, `rules()` in the jq, a `### id` section in docs/insights.md, a case in tests/test_insights.sh.
+
 ## CLI Ergonomics
 
 - Did-you-mean (`lib/core/suggest.sh`) uses edit distance or a unique prefix. It covers commands (read from bin/muster's router, so new commands are picked up automatically), deploy/setup/explain flags, and service names.
-- Dashboard **Next step** (`lib/core/nextstep.sh`, `_next_step dir`) picks one suggestion: a recent unfixed failure (Explain), a paused/awaiting/degraded rollout (promote or abort; read from the local mirror `.muster/logs/.rollouts/<svc>.json` that `_ro_mirror` in rollout_k8s.sh keeps), hooks needing approval, a stale lock (Doctor --fix), a failing `env check` (Fix env; `lib/core/env_check.sh`, `--no-decrypt`, cached in `.muster/logs/.env_check.<env>.json` until a store file changes), no deploys yet (Deploy), or an available update. It also sets `NEXT_STEP_SERVICE`/`NEXT_STEP_CMD`. Its action goes first in the menu, so Enter runs it. Doctor adds an Environment category (full `env check`) when a store exists.
+- Dashboard **Next step** (`lib/core/nextstep.sh`, `_next_step dir`) picks one suggestion: a recent unfixed failure (Explain), a paused/awaiting/degraded rollout (promote or abort; read from the local mirror `.muster/logs/.rollouts/<svc>.json` that `_ro_mirror` in rollout_k8s.sh keeps), hooks needing approval, a stale lock (Doctor --fix), a failing `env check` (Fix env; `lib/core/env_check.sh`, `--no-decrypt`, cached in `.muster/logs/.env_check.<env>.json` until a store file changes), no deploys yet (Deploy), a service whose deploys got 30%+ slower this week (Insights), or an available update. It also sets `NEXT_STEP_SERVICE`/`NEXT_STEP_CMD`. Its action goes first in the menu, so Enter runs it. Doctor adds an Environment category (full `env check`) when a store exists.
 - `menu_select` reads optional `MENU_REMEMBER=<key>` (per-project `.muster/.menu_state`) and `MENU_NONTTY_HINT`. It shows an empty state for zero options and truncates labels to the terminal width.
 - Rollback from the picker and `muster cleanup` (`--yes` skips it) confirm first and say what will run.
 
