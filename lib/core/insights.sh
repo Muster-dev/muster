@@ -94,7 +94,7 @@ _insights_dockerfile_for() {
 
 # Project facts the rules need (no secrets: config shape + file checks)
 _insights_facts() {
-  local dir="$1" svc out="{}" services
+  local dir="$1" svc services
   command -v jq >/dev/null 2>&1 || { printf '{}'; return 0; }
   services=$(config_services 2>/dev/null)
 
@@ -471,7 +471,7 @@ _insights_json() {
   [[ -z "$project" || "$project" == "null" ]] && project=$(basename "$dir")
   now=$(date '+%Y-%m-%d %H:%M:%S')
   # NDJSON lines only (legacy pipe/bracket formats carry no timing)
-  { [[ -f "$events" ]] && grep '^{' "$events" 2>/dev/null; } \
+  { [[ -f "$events" ]] && grep '^{' "$events" 2>/dev/null; true; } \
     | jq -c 'select(type == "object")' 2>/dev/null \
     | jq -sc --argjson facts "$facts" --arg now "$now" --argjson days "$days" --arg svc "$svc" \
         --arg project "$project" '. as $ev | '"$_INSIGHTS_JQ"
@@ -488,7 +488,7 @@ _insights_trend_alert() {
   [[ -s "$events" ]] && command -v jq >/dev/null 2>&1 || return 1
   grep -q '"phases":' "$events" 2>/dev/null || return 1
   cache="${dir}/.muster/logs/.insights_alert"
-  key="$(wc -c < "$events" | tr -d ' ')-$(date +%Y%m%d)"
+  key="$(cksum < "$events" | tr -s ' \t' '-')$(date +%Y%m%d)"
   if [[ -f "$cache" ]]; then
     IFS='|' read -r line INSIGHTS_ALERT_SVC INSIGHTS_ALERT_PCT INSIGHTS_ALERT_CUR INSIGHTS_ALERT_PREV < "$cache"
     if [[ "$line" == "$key" ]]; then

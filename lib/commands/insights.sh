@@ -56,6 +56,15 @@ _INS_SEGS="preflight|.|preflight|GRAY git_pull|-|git_pull|YELLOW build|#|build|B
 
 _ins_fmt() { _perf_fmt "$1"; }
 
+# Terminal width: $COLUMNS when set (piped output has no tty to ask), else TERM_COLS
+_ins_cols() {
+  if [[ "${COLUMNS:-}" =~ ^[0-9]+$ ]] && (( COLUMNS > 0 )); then
+    printf '%s' "$COLUMNS"
+  else
+    printf '%s' "${TERM_COLS:-80}"
+  fi
+}
+
 # Visible length (ANSI stripped; multibyte-aware in a UTF-8 locale)
 _ins_vlen() {
   local s
@@ -304,8 +313,9 @@ cmd_insights() {
 
 # ── Full report ──
 _insights_render() {
-  local doc="$1" show_all="$2"
-  local W=$(( TERM_COLS - 4 ))
+  local doc="$1" show_all="$2" cols
+  cols=$(_ins_cols)
+  local W=$(( cols - 4 ))
   (( W > 76 )) && W=76
   (( W < 40 )) && W=40
   local project days svc_filter
@@ -320,6 +330,7 @@ _insights_render() {
   printf '  %b%s%b\n' "$GRAY" "$rule" "$RESET"
 
   local deploys ok failed rate total timed med prev_med fast fast_s slow slow_s rbs
+  # shellcheck disable=SC2034  # ok/failed: read to keep the field order
   IFS=$'\x1f' read -r deploys ok failed rate total timed med prev_med fast fast_s slow slow_s rbs <<<"$(printf '%s' "$doc" | jq -r '.summary
     | [.deploys, .ok, .failed, (.success_rate // ""), .total_seconds, .timed, (.median_seconds // ""), (.previous.median_seconds // ""),
        (.fastest.service // ""), (.fastest.median_seconds // ""), (.slowest.service // ""), (.slowest.median_seconds // ""), .rollbacks]
@@ -334,7 +345,7 @@ _insights_render() {
   fi
 
   # Summary card
-  local trend="" cardw=$(( TERM_COLS - 4 ))
+  local trend="" cardw=$(( cols - 4 ))
   (( cardw > 56 )) && cardw=56
   (( cardw < 10 )) && cardw=10
   if [[ "$med" =~ ^[0-9]+$ && "$prev_med" =~ ^[0-9]+$ ]] && (( prev_med > 0 )); then
@@ -400,7 +411,8 @@ _insights_render() {
     IFS=$'\x1f' read -r s n_dep pw srate m p95 tpct mttr rbr spark_vals phases_kv phase_total slow_name slow_s slow_share <<<"$row"
     local name="$s"
     (( ${#name} > lab - 1 )) && name="${name:0:$(( lab - 2 ))}~"
-    local head="${BOLD}$(_ins_pad "$name" "$lab")${RESET}"
+    local head
+    head="${BOLD}$(_ins_pad "$name" "$lab")${RESET}"
     if [[ -n "$m" ]]; then
       head="${head}median ${BOLD}$(_ins_fmt "$m")${RESET} ${_INS_DOT} p95 $(_ins_fmt "$p95")"
       [[ -n "$tpct" ]] && head="${head} ${_INS_DOT} $(_ins_trend "$tpct")"
@@ -408,7 +420,8 @@ _insights_render() {
       head="${head}${DIM}no timing yet${RESET}"
     fi
     printf '  %b\n' "$head"
-    local sub="${n_dep} deploy$( [[ "$n_dep" == "1" ]] || echo s) ${_INS_DOT} ${pw}/wk ${_INS_DOT} $(_ins_pct "$srate") ok"
+    local sub
+    sub="${n_dep} deploy$( [[ "$n_dep" == "1" ]] || echo s) ${_INS_DOT} ${pw}/wk ${_INS_DOT} $(_ins_pct "$srate") ok"
     local rec=""
     [[ -n "$mttr" ]] && rec="MTTR $(_ins_fmt "$mttr")"
     [[ -n "$rbr" && "$rbr" != "0" ]] && rec="${rec}${rec:+ ${_INS_DOT} }rollbacks $(_ins_pct "$rbr")"
@@ -465,14 +478,14 @@ _insights_render() {
   local limit=5
   [[ "$show_all" == "true" ]] && limit=1000
   printf '  %b%s%b%*s%b%s%b\n' "$BOLD" "Speed-ups" "$RESET" $(( W - 9 - 19 )) "" "$DIM" "est. saved / month" "$RESET"
-  local idx=0 auto_any=false
+  local idx=0 auto_any
+  auto_any=$(printf '%s' "$doc" | jq -r 'any(.suggestions[]; .auto_fix != null)')
   while IFS=$'\x1f' read -r row; do
     [[ -z "$row" ]] && continue
     idx=$(( idx + 1 ))
-    local id title why spm spd label cmd snippet auto
-    IFS=$'\x1f' read -r id title why spm spd label cmd snippet auto <<<"$row"
-    [[ "$auto" == "dockerignore" ]] && auto_any=true
-    local save="~$(_ins_fmt "$spm")"
+    local title why spm label cmd snippet auto save
+    IFS=$'\x1f' read -r title why spm label cmd snippet auto <<<"$row"
+    save="~$(_ins_fmt "$spm")"
     local tw=$(( W - 4 - ${#save} - 2 ))
     local t1 trest
     t1=$(printf '%s\n' "$title" | fold -s -w "$tw" | head -1 | sed 's/[[:space:]]*$//')
@@ -485,14 +498,14 @@ _insights_render() {
     printf '%b' "$RESET"
     [[ -n "$label" ]] && _ins_wrap $(( W - 3 )) 5 "Fix: ${label}"
     if [[ -n "$snippet" && "$auto" != "dockerignore" ]]; then
-      printf '%s\n' "$snippet" | sed 's/\\n/\n/g' | while IFS= read -r _l; do
+      printf '%s\n' "$snippet" | sed 's/\\n/\n/g' | fold -s -w $(( W - 5 )) | while IFS= read -r _l; do
         printf '       %b%s%b\n' "$ACCENT" "$_l" "$RESET"
       done
     fi
-    [[ -n "$cmd" ]] && printf '     %bRun:%b %s\n' "$DIM" "$RESET" "$cmd"
+    [[ -n "$cmd" ]] && _ins_wrap $(( W - 3 )) 5 "Run: ${cmd}"
     echo ""
   done < <(printf '%s' "$doc" | jq -r --argjson n "$limit" '.suggestions[:$n][]
-    | [.id, .title, .why, (.savings_per_month_seconds | tostring), (.savings_per_deploy_seconds | tostring),
+    | [.title, .why, (.savings_per_month_seconds | tostring),
        (.fix.label // ""), (.fix.command // ""), ((.fix.snippet // "") | gsub("\n"; "\\n")), (.auto_fix // "")]
     | join("\u001f")')
   if (( n_sug > limit )); then
