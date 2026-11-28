@@ -60,6 +60,7 @@ _cloud_post() {
   if ! out=$(curl -sS --max-time 15 -w '\n%{http_code}' \
     -H 'Content-Type: application/json' \
     -H "User-Agent: muster/${MUSTER_VERSION:-dev}" \
+    -H "$(_muster_client_header)" \
     -X POST --data "$body" "$url" 2>/dev/null); then
     _CLOUD_HTTP_STATUS="000"
     _CLOUD_HTTP_BODY=""
@@ -67,6 +68,14 @@ _cloud_post() {
   fi
   _CLOUD_HTTP_STATUS="${out##*$'\n'}"
   _CLOUD_HTTP_BODY="${out%$'\n'*}"
+}
+
+# "too old for Fleet Cloud" (after _cloud_client_rejected matched)
+_cloud_print_rejected() {
+  err "$_CLOUD_REJECT_MSG"
+  if [[ "$_CLOUD_REJECT_CODE" == "client_outdated" && -n "$_CLOUD_REJECT_MIN" ]]; then
+    printf '%b\n' "  ${DIM}Fleet Cloud needs muster ${_CLOUD_REJECT_MIN} or newer (this is ${MUSTER_VERSION:-dev}).${RESET}"
+  fi
 }
 
 _cloud_json_escape() {
@@ -188,7 +197,10 @@ _cloud_login() {
   _cloud_post "${base}/api/v1/device/code" "$body" || true
   resp="$_CLOUD_HTTP_BODY"
   if [[ "$_CLOUD_HTTP_STATUS" != "200" ]]; then
-    if [[ "$_CLOUD_HTTP_STATUS" == "000" ]]; then
+    if _cloud_client_rejected "$_CLOUD_HTTP_STATUS" "$resp"; then
+      _cloud_print_rejected
+      return 1
+    elif [[ "$_CLOUD_HTTP_STATUS" == "000" ]]; then
       err "Can't reach the relay at ${base}"
       printf '%b\n' "  ${DIM}Check your connection, or pass --relay <url> for a self-hosted relay.${RESET}"
     else
@@ -237,6 +249,11 @@ _cloud_login() {
       token_id=$(printf '%s' "$resp" | _cloud_json_field token_id)
       relay_url=$(printf '%s' "$resp" | _cloud_json_field relay_url)
       break
+    fi
+    if _cloud_client_rejected "$_CLOUD_HTTP_STATUS" "$resp"; then
+      echo ""
+      _cloud_print_rejected
+      return 1
     fi
     err_code=$(printf '%s' "$resp" | _cloud_json_field error)
     case "$err_code" in
@@ -356,15 +373,17 @@ _cloud_status() {
     if [[ "$from_env" == "true" && "$org" == "env" ]]; then org=""; fi
     [[ -z "$relay" ]] && relay="$MUSTER_CLOUD_DEFAULT_RELAY"
     base=$(_cloud_http_base "$relay")
-    health_code=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "${base}/healthz" 2>/dev/null)
+    health_code=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' -H "$(_muster_client_header)" "${base}/healthz" 2>/dev/null)
     [[ "$health_code" == "200" ]] && reachable=true
+    local outdated=false
+    [[ "$health_code" == "426" ]] && outdated=true
     if _fleet_cloud_available; then
       tunnel=true
       tunnel_path=$(_fleet_cloud_bin)
     fi
-    printf '{"logged_in":%s,"name":%s,"org_id":%s,"org":%s,"relay":%s,"relay_reachable":%s,"tunnel_installed":%s,"tunnel_path":%s}\n' \
+    printf '{"logged_in":%s,"name":%s,"org_id":%s,"org":%s,"relay":%s,"relay_reachable":%s,"client_outdated":%s,"tunnel_installed":%s,"tunnel_path":%s}\n' \
       "$logged_in" "$(_json_str_or_null "$name")" "$(_json_str_or_null "$org")" "$(_json_str_or_null "$org")" \
-      "$(_json_str "$base")" "$reachable" "$tunnel" "$(_json_str_or_null "$tunnel_path")"
+      "$(_json_str "$base")" "$reachable" "$outdated" "$tunnel" "$(_json_str_or_null "$tunnel_path")"
     return 0
   fi
 
@@ -380,9 +399,11 @@ _cloud_status() {
 
   [[ -z "$relay" ]] && relay="$MUSTER_CLOUD_DEFAULT_RELAY"
   base=$(_cloud_http_base "$relay")
-  health_code=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "${base}/healthz" 2>/dev/null)
+  health_code=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' -H "$(_muster_client_header)" "${base}/healthz" 2>/dev/null)
   if [[ "$health_code" == "200" ]]; then
     printf '  %bRelay:%b   %s %b(reachable)%b\n' "$DIM" "$RESET" "$base" "$GREEN" "$RESET"
+  elif [[ "$health_code" == "426" ]]; then
+    printf '  %bRelay:%b   %s %b(%s)%b\n' "$DIM" "$RESET" "$base" "$YELLOW" "$_CLOUD_REJECT_MSG" "$RESET"
   else
     printf '  %bRelay:%b   %s %b(unreachable)%b\n' "$DIM" "$RESET" "$base" "$RED" "$RESET"
   fi
@@ -655,7 +676,7 @@ _cloud_api() {
   _CLOUD_HTTP_BODY='{"error":"not_logged_in"}'
   [[ -n "$tok" ]] || return 1
   local args=(-sS --connect-timeout 5 --max-time 20 -w '\n%{http_code}' -K -
-    -H "X-Muster-Client: $(_muster_client_header)" -H 'Accept: application/json' -X "$method")
+    -H "$(_muster_client_header)" -H 'Accept: application/json' -X "$method")
   if [[ -n "$body" ]]; then
     args[${#args[@]}]="-H"
     args[${#args[@]}]="Content-Type: application/json"

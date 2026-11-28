@@ -21,6 +21,10 @@ _app_tracked_files() {
   for f in "$root"/lib/core/*.sh; do
     [[ -f "$f" ]] && files[${#files[@]}]="${f#${root}/}"
   done
+  # Assistant data (BYO system prompt + tool schemas)
+  for f in "$root"/lib/core/assistant_prompt.md "$root"/lib/core/assistant_tools.json; do
+    [[ -f "$f" ]] && files[${#files[@]}]="${f#${root}/}"
+  done
 
   # Command libs
   for f in "$root"/lib/commands/*.sh; do

@@ -37,30 +37,52 @@ _assistant_available() {
   _assistant_disabled && return 1
   command -v curl >/dev/null 2>&1 || return 1
   command -v jq >/dev/null 2>&1 || return 1
+  # Your own AI provider (muster settings --global ai.provider …) needs no login
+  local p="${MUSTER_AI_PROVIDER:-}"
+  [[ -z "$p" ]] && p=$(global_config_get "ai.provider" 2>/dev/null)
+  [[ -n "$p" && "$p" != "null" && "$p" != "muster" && "$p" != "hosted" ]] && return 0
   [[ -n "$(_assistant_token)" ]]
 }
 
 # ── Per-project consent (.muster/assistant.json, gitignored) ──
+#   {"consent": true, …}                       the hosted Muster Assistant
+#   {"providers": {"openai": {"consent": true, …}}}  muster ask --provider (BYO)
 
 _assistant_consent_file() {
   printf '%s/.muster/assistant.json' "$1"
 }
 
+# Usage: _assistant_has_consent project_dir [provider]
 _assistant_has_consent() {
   local f
   f=$(_assistant_consent_file "$1")
   [[ -f "$f" ]] || return 1
-  [[ "$(jq -r '.consent // false' "$f" 2>/dev/null)" == "true" ]]
+  if [[ -n "${2:-}" ]]; then
+    [[ "$(jq -r --arg p "$2" '.providers[$p].consent // false' "$f" 2>/dev/null)" == "true" ]]
+  else
+    [[ "$(jq -r '.consent // false' "$f" 2>/dev/null)" == "true" ]]
+  fi
 }
 
+# Usage: _assistant_save_consent project_dir [provider]
 _assistant_save_consent() {
-  local project_dir="$1" f who ts
+  local project_dir="$1" provider="${2:-}" f who ts cur
   f=$(_assistant_consent_file "$project_dir")
   mkdir -p "$(dirname "$f")"
   who=$(whoami 2>/dev/null || echo "")
   ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-  jq -n --arg who "$who" --arg ts "$ts" \
-    '{consent: true, granted_at: $ts, granted_by: $who}' > "$f" || return 1
+  cur='{}'
+  if [[ -f "$f" ]] && jq -e 'type == "object"' "$f" >/dev/null 2>&1; then
+    cur=$(cat "$f")
+  fi
+  (umask 077 && printf '%s' "$cur" | jq --arg who "$who" --arg ts "$ts" --arg p "$provider" '
+    if $p == "" then . + {consent: true, granted_at: $ts, granted_by: $who}
+    else .providers = ((.providers // {}) | if type == "object" then . else {} end)
+      | .providers[$p] = {consent: true, granted_at: $ts, granted_by: $who} end' > "${f}.tmp.$$") &&
+    mv "${f}.tmp.$$" "$f" || {
+    rm -f "${f}.tmp.$$"
+    return 1
+  }
   chmod 600 "$f" 2>/dev/null || true
 
   # Keep it out of git (it is per-person, per-machine)
@@ -80,15 +102,21 @@ _assistant_servers_file() {
   printf '%s/.muster/assistant/servers.json' "$HOME"
 }
 
+# Usage: _assistant_server_has_consent name [provider]
 _assistant_server_has_consent() {
   local f
   f=$(_assistant_servers_file)
   [[ -f "$f" ]] || return 1
-  [[ "$(jq -r --arg n "$1" '.servers[$n].consent // false' "$f" 2>/dev/null)" == "true" ]]
+  if [[ -n "${2:-}" ]]; then
+    [[ "$(jq -r --arg n "$1" --arg p "$2" '.servers[$n].providers[$p].consent // false' "$f" 2>/dev/null)" == "true" ]]
+  else
+    [[ "$(jq -r --arg n "$1" '.servers[$n].consent // false' "$f" 2>/dev/null)" == "true" ]]
+  fi
 }
 
+# Usage: _assistant_save_server_consent name [provider]
 _assistant_save_server_consent() {
-  local name="$1" f dir who ts cur tmp
+  local name="$1" provider="${2:-}" f dir who ts cur tmp
   f=$(_assistant_servers_file)
   dir=$(dirname "$f")
   mkdir -p "$dir" || return 1
@@ -100,9 +128,12 @@ _assistant_save_server_consent() {
   who=$(whoami 2>/dev/null || echo "")
   ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
   tmp="${f}.tmp.$$"
-  (umask 077 && printf '%s' "$cur" | jq --arg n "$name" --arg who "$who" --arg ts "$ts" \
+  (umask 077 && printf '%s' "$cur" | jq --arg n "$name" --arg who "$who" --arg ts "$ts" --arg p "$provider" \
     '.servers = ((.servers // {}) | if type == "object" then . else {} end)
-     | .servers[$n] = {consent: true, granted_at: $ts, granted_by: $who}' > "$tmp") || {
+     | .servers[$n] = ((.servers[$n] // {}) | if type == "object" then . else {} end)
+     | if $p == "" then .servers[$n] += {consent: true, granted_at: $ts, granted_by: $who}
+       else .servers[$n].providers = ((.servers[$n].providers // {}) | if type == "object" then . else {} end)
+         | .servers[$n].providers[$p] = {consent: true, granted_at: $ts, granted_by: $who} end' > "$tmp") || {
     rm -f "$tmp"
     return 1
   }

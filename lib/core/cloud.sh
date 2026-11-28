@@ -5,21 +5,52 @@ if ! declare -f _cred_keychain_get >/dev/null 2>&1; then
   source "$MUSTER_ROOT/lib/core/credentials.sh"
 fi
 
-# ── Official client header ──
+# ── Official client identification (docs/assistant-and-pairing.md) ──
+# Every Fleet Cloud HTTP request sends
+#   X-Muster-Client: muster-cli/<version> (<os>; bash <major.minor>)[ <MUSTER_CLIENT_UI>]
+# MUSTER_CLIENT_UI (e.g. muster-tui/0.4.1) is set by muster-tui when it
+# spawns muster. Only [A-Za-z0-9._/+-] survive, so it can't inject headers.
+_muster_client_id() {
+  local os="${MUSTER_OS:-}" ui="${MUSTER_CLIENT_UI:-}" bashv
+  if [[ -z "$os" ]]; then
+    os=$(uname -s 2>/dev/null | tr 'A-Z' 'a-z')
+    [[ "$os" == "darwin" ]] && os="macos"
+  fi
+  [[ -z "$os" ]] && os="unknown"
+  bashv="${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
+  printf 'muster-cli/%s (%s; bash %s)' "${MUSTER_VERSION:-dev}" "$os" "$bashv"
+  if [[ -n "$ui" ]]; then
+    ui=$(printf '%s' "$ui" | LC_ALL=C tr -cd 'A-Za-z0-9._/+-' | cut -c1-80)
+    [[ -n "$ui" ]] && printf ' %s' "$ui"
+  fi
+}
 
-# "muster-cli/0.7.3 (macOS; bash 3.2)" for the X-Muster-Client header on
-# Fleet Cloud API calls (activity, alerts, assistant). Shared helper: use it
-# instead of building the string by hand.
+# The header line for curl -H
 _muster_client_header() {
-  local os
-  case "$(uname -s 2>/dev/null)" in
-    Darwin) os="macOS" ;;
-    Linux) os="Linux" ;;
-    FreeBSD) os="FreeBSD" ;;
-    MINGW* | MSYS* | CYGWIN*) os="Windows" ;;
-    *) os="unknown" ;;
-  esac
-  printf 'muster-cli/%s (%s; bash %s.%s)' "${MUSTER_VERSION:-dev}" "$os" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"
+  printf 'X-Muster-Client: %s' "$(_muster_client_id)"
+}
+
+# Fleet Cloud refuses outdated / unknown clients with
+#   426 {"error":"client_outdated","min_version":"x.y.z"} or 403 {"error":"client_unsupported"}
+# Usage: _cloud_client_rejected status body → 0 if so; sets _CLOUD_REJECT_CODE,
+# _CLOUD_REJECT_MIN and _CLOUD_REJECT_MSG
+_CLOUD_REJECT_CODE=""
+_CLOUD_REJECT_MIN=""
+_CLOUD_REJECT_MSG="This version of muster is too old for Fleet Cloud — run muster update"
+_cloud_client_rejected() {
+  local status="$1" body="$2" code=""
+  code=$(printf '%s' "$body" | jq -r '.error // empty | strings' 2>/dev/null) || code=""
+  _CLOUD_REJECT_CODE=""
+  _CLOUD_REJECT_MIN=""
+  if [[ "$status" == "426" || "$code" == "client_outdated" ]]; then
+    _CLOUD_REJECT_CODE="client_outdated"
+  elif [[ "$status" == "403" && "$code" == "client_unsupported" ]] || [[ "$code" == "client_unsupported" ]]; then
+    _CLOUD_REJECT_CODE="client_unsupported"
+  else
+    return 1
+  fi
+  _CLOUD_REJECT_MIN=$(printf '%s' "$body" | jq -r '.min_version // empty | strings' 2>/dev/null | LC_ALL=C tr -cd '0-9A-Za-z.+-' | cut -c1-32)
+  return 0
 }
 
 # ── Binary detection ──

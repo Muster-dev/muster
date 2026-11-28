@@ -10,7 +10,9 @@ MODE env:
   remote    (muster ask --server) every read tool, then every action tool
   rollout   muster_rollout_status reads + bad promote inputs, then promote/abort (service api)
   remoteroll  same as rollout for service web (muster ask --server)
-Every request body is appended to $LOG as {"path", "auth", "body"} lines.
+  outdated  POST /sessions -> 426 client_outdated (min_version 9.9.9)
+  unsupported POST /sessions -> 403 client_unsupported
+Every request body is appended to $LOG as {"path", "auth", "client", "body"} lines.
 """
 import json
 import os
@@ -67,7 +69,8 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(raw or b"{}")
         auth = self.headers.get("Authorization", "")
         with open(LOG, "a") as f:
-            f.write(json.dumps({"path": self.path, "auth": auth, "body": body}) + "\n")
+            f.write(json.dumps({"path": self.path, "auth": auth,
+                                "client": self.headers.get("X-Muster-Client", ""), "body": body}) + "\n")
         if not auth.startswith("Bearer mst_cli_"):
             return self.send_json(401, {"error": "unauthorized"})
 
@@ -77,6 +80,10 @@ class H(BaseHTTPRequestHandler):
                                             "upgrade_url": "https://cloud.example.test/billing"})
             if MODE == "401":
                 return self.send_json(401, {"error": "unauthorized"})
+            if MODE == "outdated":
+                return self.send_json(426, {"error": "client_outdated", "min_version": "9.9.9"})
+            if MODE == "unsupported":
+                return self.send_json(403, {"error": "client_unsupported"})
             return self.send_json(201, {"session_id": "sess_1", "plan": "free", "remaining_sessions": 4})
 
         if self.path == "/api/assist/sessions/sess_1/turns":

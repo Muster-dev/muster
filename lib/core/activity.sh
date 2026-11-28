@@ -510,7 +510,7 @@ _activity_post_file() {
     curl -sS -K - -o /dev/null -w '%{http_code}' \
       --connect-timeout "${MUSTER_ACTIVITY_CONNECT_TIMEOUT:-3}" --max-time "${MUSTER_ACTIVITY_MAX_TIME:-5}" \
       -H 'Content-Type: application/json' \
-      -H "X-Muster-Client: $(_muster_client_header)" \
+      -H "$(_muster_client_header)" \
       -X POST --data-binary @"$file" "$(_activity_api_base)/api/activity" 2>/dev/null) || true
   [[ "$code" =~ ^[0-9]{3}$ ]] || code="000"
   printf '%s' "$code"

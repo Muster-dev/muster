@@ -532,9 +532,13 @@ the machine that deploys a push server), `remote_failed`. A remote
 
 ```json
 {"logged_in": true, "name": "Ricky's MacBook", "org_id": "org_1", "org": "org_1",
- "relay": "https://relay.getmuster.dev", "relay_reachable": true,
+ "relay": "https://relay.getmuster.dev", "relay_reachable": true, "client_outdated": false,
  "tunnel_installed": true, "tunnel_path": "/usr/local/bin/muster-tunnel"}
 ```
+
+`client_outdated` is `true` when the relay answered the health check with `426 Upgrade Required`
+(this muster is too old for Fleet Cloud; see the `X-Muster-Client` contract in
+[assistant-and-pairing.md](assistant-and-pairing.md)).
 
 Deploy activity reporting ([cloud-activity.md](cloud-activity.md)) changes no
 existing JSON shape: it runs after the command, prints nothing on stdout, and

@@ -102,7 +102,7 @@ _test_eq "one event per deploy" "1" "$(posts)"
 req=$(grep '"path": "/api/activity"' "$LOG" | tail -1)
 body=$(last_body)
 _test_eq "bearer token" "Bearer ${TOKEN}" "$(printf '%s' "$req" | jq -r '.auth')"
-_test "official client header" bash -c '[[ "$1" =~ ^muster-cli/[0-9A-Za-z.+-]+\ \((macOS|Linux|FreeBSD|Windows|unknown)\;\ bash\ [0-9]+\.[0-9]+\)$ ]]' _ "$(printf '%s' "$req" | jq -r '.client')"
+_test "official client header" bash -c '[[ "$1" =~ ^muster-cli/[0-9A-Za-z.+-]+\ \([a-z0-9_-]+\;\ bash\ [0-9]+\.[0-9]+\)$ ]]' _ "$(printf '%s' "$req" | jq -r '.client')"
 _test_eq "json content type" "application/json" "$(printf '%s' "$req" | jq -r '.content_type')"
 _test_eq "schema v1" "1" "$(printf '%s' "$body" | jq '.v')"
 _test "id is a uuid" bash -c '[[ "$1" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]' _ "$(printf '%s' "$body" | jq -r '.id')"
