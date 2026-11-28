@@ -43,14 +43,17 @@ def main():
     step = 0
     deadline = time.time() + timeout
     killed = False
+    eof = False
     while time.time() < deadline:
         r, _, _ = select.select([master], [], [], 0.1)
         if r:
             try:
                 chunk = os.read(master, 65536)
             except OSError:
+                eof = True
                 break
             if not chunk:
+                eof = True
                 break
             out += chunk
         while step < len(steps):
@@ -85,6 +88,13 @@ def main():
                 pass
             break
     rc = None
+    if eof and p.poll() is None:
+        # EOF/EIO on the pty can arrive just before the process exits: give
+        # it a moment instead of reporting a timeout.
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
     if p.poll() is None:
         try:
             os.killpg(p.pid, signal.SIGKILL)
