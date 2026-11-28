@@ -46,7 +46,10 @@ cmd_fleet() {
       ;;
     deploy)
       shift
-      _fleet_cmd_deploy "$@"
+      _activity_begin deploy
+      local _act_rc=0
+      _fleet_cmd_deploy "$@" || _act_rc=$?
+      _activity_finish deploy "$_act_rc"
       ;;
     status)
       shift
@@ -54,7 +57,10 @@ cmd_fleet() {
       ;;
     rollback)
       shift
-      _fleet_cmd_rollback "$@"
+      _activity_begin rollback
+      local _act_rc=0
+      _fleet_cmd_rollback "$@" || _act_rc=$?
+      _activity_finish rollback "$_act_rc"
       ;;
     logs)
       shift
@@ -62,7 +68,10 @@ cmd_fleet() {
       ;;
     restart)
       shift
-      _fleet_cmd_restart "$@"
+      _activity_begin restart
+      local _act_rc=0
+      _fleet_cmd_restart "$@" || _act_rc=$?
+      _activity_finish restart "$_act_rc"
       ;;
     history)
       shift

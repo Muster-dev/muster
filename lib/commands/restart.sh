@@ -38,6 +38,14 @@ _restart_help() {
 }
 
 cmd_restart() {
+  declare -f _activity_begin >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/activity.sh"
+  _activity_begin restart
+  local _act_rc=0
+  _restart_main "$@" || _act_rc=$?
+  _activity_finish restart "$_act_rc"
+}
+
+_restart_main() {
   local json=false approve=false target=""
   [[ "${MUSTER_APPROVE_HOOKS:-}" == "1" || "${MUSTER_APPROVE_HOOKS:-}" == "true" ]] && approve=true
   while [[ $# -gt 0 ]]; do

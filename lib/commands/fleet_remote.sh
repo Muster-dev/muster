@@ -573,6 +573,9 @@ _fleet_cmd_restart() {
       fi
     fi
     [[ "$_ok" == "true" ]] || failed=$(( failed + 1 ))
+    if declare -f _activity_note >/dev/null 2>&1; then
+      _activity_note "$_s" restart "$( [[ "$_ok" == "true" ]] && echo ok || echo failed)" "" "" "" "$server"
+    fi
     : > "$tmp"
   done
   rm -f "$tmp"

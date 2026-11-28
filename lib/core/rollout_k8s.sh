@@ -437,6 +437,7 @@ _ro_exit_cancelled() {
   _ro_ev --arg s "$_RO_SVC" --arg sv "$(_ro_st stable_version)" \
     '{event: "cancelled", service: $s, safe_version: $sv, exit_code: 130}'
   [[ "$_RO_JSON" == "true" ]] || printf '\n%b\n' "  ${YELLOW}!${RESET} Rollout cancelled"
+  declare -f _activity_finish_now >/dev/null 2>&1 && _activity_finish_now "" 130
   exit 130
 }
 

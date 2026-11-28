@@ -2,6 +2,7 @@
 # muster/lib/commands/history.sh — Deploy history tracking and display
 
 source "$MUSTER_ROOT/lib/core/engine.sh"
+declare -f _activity_note >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/activity.sh"
 
 # ── Event logger ──
 # Appends a structured line to deploy-events.log
@@ -26,6 +27,8 @@ _history_log_event() {
   printf '{"ts":"%s","service":%s,"action":%s,"status":%s,"commit":%s%s}\n' \
     "$ts" "$(_json_str "$svc")" "$(_json_str "$action")" "$(_json_str "$status")" "$(_json_str "$commit")" "$extra" \
     >> "${log_dir}/deploy-events.log"
+  # Fleet Cloud activity (one event per command, sent by _activity_finish)
+  _activity_note "$svc" "$action" "$status" "$version" "$image" "$strategy" 2>/dev/null || true
 }
 
 # ── History display ──

@@ -287,6 +287,14 @@ _rollout_done() {
 }
 
 cmd_promote() {
+  declare -f _activity_begin >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/activity.sh"
+  _activity_begin promote
+  local _act_rc=0
+  _promote_main "$@" || _act_rc=$?
+  _activity_finish promote "$_act_rc"
+}
+
+_promote_main() {
   local src=0
   _rollout_action_setup promote "$@" || src=$?
   (( src == 2 )) && return 0
@@ -325,6 +333,14 @@ cmd_promote() {
 }
 
 cmd_abort() {
+  declare -f _activity_begin >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/activity.sh"
+  _activity_begin abort
+  local _act_rc=0
+  _abort_main "$@" || _act_rc=$?
+  _activity_finish abort "$_act_rc"
+}
+
+_abort_main() {
   local src=0
   _rollout_action_setup abort "$@" || src=$?
   (( src == 2 )) && return 0

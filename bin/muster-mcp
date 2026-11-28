@@ -278,7 +278,7 @@ _mcp_muster() {
   rm -f "$tmark"
   (
     cd "$MCP_CWD" || exit 1
-    export NO_COLOR=1 MUSTER_MINIMAL=true MUSTER_NO_VERIFY=true MUSTER_DEPLOY_SOURCE="mcp"
+    export NO_COLOR=1 MUSTER_MINIMAL=true MUSTER_NO_VERIFY=true MUSTER_DEPLOY_SOURCE="mcp" MUSTER_MCP=1
     unset MUSTER_APPROVE_HOOKS MUSTER_TOKEN
     [[ -n "$tok" ]] && export MUSTER_TOKEN="$tok"
     # muster runs as its own job so a cancel can SIGTERM it directly: its

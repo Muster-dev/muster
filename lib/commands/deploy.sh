@@ -516,8 +516,13 @@ _deploy_rollout_one() {
 }
 
 cmd_deploy() {
+  declare -f _activity_begin >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/activity.sh"
+  _activity_begin deploy
+  local _a
+  for _a in "$@"; do [[ "$_a" == "--dry-run" ]] && _ACT_SKIP=1; done
   _deploy_main "$@"
   local rc=$?
+  _activity_finish deploy "$rc"
   # bin/muster's deploy route ignores our return status (it falls through to
   # the return-to-dashboard check), so when we're the top-level command and
   # nothing else runs after us (no TTY, or --json), exit with it directly.
@@ -1962,5 +1967,6 @@ _deploy_check_cancel() {
   else
     printf '\n%b\n' "  ${YELLOW}!${RESET} Deploy cancelled"
   fi
+  declare -f _activity_finish_now >/dev/null 2>&1 && _activity_finish_now deploy 130
   exit 130
 }

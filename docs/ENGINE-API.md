@@ -58,6 +58,8 @@ CI drive muster through these commands; this page is the contract. Tests:
 | `fleet restart <server> [service…] --json --yes` | deploy | document |
 | `fleet history <server> [service] --json [--all]` | read | array |
 | `cloud status --json` | read | document |
+| `cloud activity --json [--limit N]` | read | document |
+| `cloud notify test --json` | deploy | document |
 | `group list --json`, `group status <group> --json` | read | document |
 | `projects --json` | read | document |
 | `verify --json` | — | document |
@@ -533,6 +535,41 @@ the machine that deploys a push server), `remote_failed`. A remote
  "relay": "https://relay.getmuster.dev", "relay_reachable": true,
  "tunnel_installed": true, "tunnel_path": "/usr/local/bin/muster-tunnel"}
 ```
+
+Deploy activity reporting ([cloud-activity.md](cloud-activity.md)) changes no
+existing JSON shape: it runs after the command, prints nothing on stdout, and
+its one-time notice goes to stderr. `MUSTER_CLIENT_UI` set by a client (e.g.
+muster-tui) marks events as `"source": "tui"`.
+
+## cloud activity --json [--limit N]
+
+Recent events from the account's dashboard (`GET /api/activity`), newest first.
+`--limit` 1–200 (default 20). Each event is the object documented in
+[cloud-activity.md](cloud-activity.md#the-event).
+
+```json
+{"events": [{"v": 1, "id": "…", "ts": "2026-11-28T22:02:00Z", "action": "deploy",
+             "result": "success", "project": "demo", "services": […], …}],
+ "next_cursor": null}
+```
+
+Errors (exit 1): `{"error", "message", "http_status", "hint"?, "upgrade_url"?}`
+with `error` one of `not_logged_in`, `pro_required` (HTTP 402),
+`not_available` (404/501: the server side isn't live), `network_error`,
+`usage`, `http_<code>`.
+
+## cloud notify test --json
+
+`POST /api/alerts/test`: the server sends a test alert to every configured
+channel.
+
+```json
+{"ok": true, "channels": [{"type": "slack", "name": "#deploys", "ok": true},
+                          {"type": "email", "name": "ops@example.com", "ok": false, "error": "bounced"}]}
+```
+
+Errors as for `cloud activity`, plus `no_channels` (nothing configured; `hint`
+links the alerts page).
 
 ## env and flags
 
