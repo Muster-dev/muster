@@ -48,8 +48,6 @@ Hooks receive context via environment variables exported by muster before execut
 | `MUSTER_DEPLOY_STATUS` | Deploy outcome: `success`, `failed`, `skipped` (post-deploy only) |
 | `MUSTER_DEPLOY_TIMEOUT` | Timeout in seconds for the deploy (default: 120) |
 | `MUSTER_DEPLOY_MODE` | Per-service deploy mode (e.g. `update`), if configured |
-| `MUSTER_PROJECT_DIR` | Path to the project root |
-| `MUSTER_CONFIG_FILE` | Path to `muster.json` |
 
 ### Kubernetes Variables
 

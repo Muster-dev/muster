@@ -436,8 +436,7 @@ muster deploy --yes           # approve pending hooks and deploy (same as MUSTER
 | Exit Code | Meaning |
 |-----------|---------|
 | `0` | Success (all selected services deployed/rolled back and healthy) |
-| `1` | Failure, abort, invalid config, lock conflict, or unapproved hooks |
-| `124` | Hook timed out (exceeded `deploy_timeout`, default 120s) |
+| `1` | Failure (including a hook that ran past `deploy_timeout`, default 120s), abort, invalid config, lock conflict, or unapproved hooks |
 | `130` | Cancelled via Ctrl+C (`SIGINT`) or `SIGTERM` |
 
 Pressing **Ctrl+C** (or sending `SIGTERM`) during a deploy immediately terminates the running hook and its child process tree, releases deploy and service locks, records `cancelled` in `.muster/logs/deploy-events.log` (and emits `{"event":"cancelled"}` in `--json` mode), and exits with code `130`.

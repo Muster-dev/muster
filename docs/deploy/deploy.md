@@ -148,7 +148,7 @@ Deploy hooks are subject to a configurable timeout. The default is 120 seconds, 
 }
 ```
 
-The timeout value is exported as `MUSTER_DEPLOY_TIMEOUT` for hooks to read. If a deploy exceeds the timeout, it exits with code 124.
+The timeout value is exported as `MUSTER_DEPLOY_TIMEOUT` for hooks to read. If a hook exceeds the timeout it is stopped (the hook's exit code is 124, shown as a timeout), and the deploy counts as failed (muster exits 1).
 
 ## Health Checks
 

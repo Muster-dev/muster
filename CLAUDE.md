@@ -210,8 +210,7 @@ Edit via `muster settings` (TUI) or `muster settings --global <key> <value>` (sc
 
 **Exit codes:**
 - `0` — success (all selected services deployed/rolled back and passed health checks)
-- `1` — failure, abort, missing/invalid config, lock conflict, or unapproved hooks
-- `124` — hook exceeded `deploy_timeout` (default 120s)
+- `1` — failure (a hook past `deploy_timeout` too: the hook itself exits 124, recorded as `exit_code`/`status: timeout`), abort, missing/invalid config, lock conflict, or unapproved hooks
 - `130` — cancelled via Ctrl+C (`SIGINT`) or `SIGTERM`
 
 **Ctrl+C / Cancel behaviour:** Pressing Ctrl+C (or sending `SIGTERM`) during `muster deploy` stops the active hook and its entire child process tree (including when wrapped by GNU `timeout`/`gtimeout`), releases both the project deploy lock and any per-service locks, logs a `cancelled` event in `.muster/logs/deploy-events.log`, emits `{"event":"cancelled"}` in `--json` mode, and exits `130`.

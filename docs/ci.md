@@ -82,7 +82,7 @@ fails, muster's **Likely cause / Try** for it. Failed services become
 | `failed` | `["worker"]` | Services that failed or are unhealthy |
 | `summary-json` | `{…}` | Everything: per-service rows, hints, errors, explain, commit, version |
 | `duration` | `42` | Seconds |
-| `exit-code` | `1` | muster's exit code (0, 1, 124 timeout, 130 cancelled) |
+| `exit-code` | `1` | muster's exit code (0, 1 failed or timed out, 130 cancelled) |
 | `explain-json` | `{…}` / `null` | `muster explain --json` for the first failure |
 | `muster-version` | `0.7.4` | Installed muster |
 
