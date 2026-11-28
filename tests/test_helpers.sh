@@ -77,3 +77,32 @@ _test_summary() {
   echo ""
   return $FAIL
 }
+
+# Octal permission bits of a file ("600"). GNU stat first: BSD stat rejects
+# -c without printing anything, while GNU `stat -f` prints filesystem info
+# (to stdout) before failing, which would pollute the result.
+_file_mode() {
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null
+}
+
+# Print a PATH with NAME hidden. Directories that contain NAME are replaced by
+# a shadow directory of symlinks to everything else in them, so the other
+# tools there (bash, env, jq — /usr/bin on Linux) stay reachable.
+# Args: name shadow-base-dir
+_path_without() {
+  local name="$1" base="$2" d sd newpath="" i=0
+  local IFS=':'
+  for d in $PATH; do
+    [[ -z "$d" ]] && continue
+    if [[ -e "${d}/${name}" || -L "${d}/${name}" ]]; then
+      i=$(( i + 1 ))
+      sd="${base}/${i}"
+      mkdir -p "$sd"
+      ln -s "$d"/* "$sd"/ 2>/dev/null || true
+      rm -f "${sd:?}/${name:?}"
+      d="$sd"
+    fi
+    newpath="${newpath:+${newpath}:}${d}"
+  done
+  printf '%s' "$newpath"
+}

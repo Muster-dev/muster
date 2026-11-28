@@ -155,7 +155,7 @@ _test_eq "setup_preview scans the path" "api" "$(_resp "$out" 10 | jq -r '[.resu
 _test_eq "fleet_list machines" "pusher" "$(_resp "$out" 11 | jq -r '[.result.structuredContent.machines[].name] | join(",")')"
 _test_eq "fleet_test passes (mock ssh)" "1" "$(_resp "$out" 12 | jq -r .result.structuredContent.passed)"
 _test "the scoped token never appears in output" bash -c '! printf "%s" "$1" | grep -qF "$(cat "$2/.muster/mcp/read-token")"' _ "$out" "$HOME"
-_test "scoped read token minted 0600" bash -c '[[ -f "$1/.muster/mcp/read-token" && "$(stat -f %Lp "$1/.muster/mcp/read-token" 2>/dev/null || stat -c %a "$1/.muster/mcp/read-token")" == 600 ]]' _ "$HOME"
+_test "scoped read token minted 0600" bash -c '[[ -f "$1/.muster/mcp/read-token" && "$(stat -c %a "$1/.muster/mcp/read-token" 2>/dev/null || stat -f %Lp "$1/.muster/mcp/read-token")" == 600 ]]' _ "$HOME"
 _test_eq "read token has read scope" "read" "$(jq -r '.tokens[] | select(.name=="muster-mcp-read") | .scope' "$HOME/.muster/tokens/auth.json")"
 _test "no deploy token without --allow-actions" bash -c '[[ ! -f "$1/.muster/mcp/deploy-token" ]]' _ "$HOME"
 

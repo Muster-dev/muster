@@ -254,7 +254,8 @@ _test_eq "fleet restart needs --yes without a TTY" "1|confirmation_required" "$r
 out=$(MUSTER_TOKEN="$R" "$M" fleet restart prod-1 api --yes --json 2>&1) && rc=0 || rc=$?
 _test_eq "fleet restart needs deploy scope (valid JSON error)" "1|forbidden" "$rc|$(printf '%s' "$out" | jq -r .error)"
 rm -f remotes.json
-out=$("$M" cloud status --json 2>/dev/null)
+# A muster-tunnel installed on this machine must not change the answer
+out=$(PATH="$(_path_without muster-tunnel "$TMP/shadow")" "$M" cloud status --json 2>/dev/null)
 _test_eq "cloud status" "false|false|false" "$(printf '%s' "$out" | jq -r '"\(.logged_in)|\(.relay_reachable)|\(.tunnel_installed)"')"
 
 _test_summary

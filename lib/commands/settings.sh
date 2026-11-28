@@ -344,11 +344,11 @@ _settings_hook_security() {
 
             # Permissions
             local _perms
-            _perms=$(stat -f '%Sp' "$_hf" 2>/dev/null || stat -c '%A' "$_hf" 2>/dev/null || echo "?")
+            _perms=$(stat -c '%A' "$_hf" 2>/dev/null || stat -f '%Sp' "$_hf" 2>/dev/null || echo "?")
 
             # Modified
             local _mod
-            _mod=$(stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$_hf" 2>/dev/null || stat -c '%y' "$_hf" 2>/dev/null | cut -d. -f1 || echo "?")
+            _mod=$({ stat -c '%y' "$_hf" 2>/dev/null || stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$_hf" 2>/dev/null || echo "?"; } | cut -d. -f1)
 
             printf '  %-20s %b  %-10s %-20s\n' "$_key" "$_int_icon" "$_perms" "$_mod"
           done

@@ -3,7 +3,9 @@
 #
 #   _mock_init                  create $MOCK_BIN and prepend it to PATH
 #   _mock_cmd NAME 'body'       write a fake executable (bash body, "$@" = args)
-#   _mock_missing NAME          make NAME unavailable (drop PATH dirs that have it)
+#   _mock_missing NAME          make NAME unavailable (shadows PATH dirs that have it)
+#
+# Source tests/test_helpers.sh first (_mock_missing uses _path_without).
 #
 # Every test that sources this gets a PATH where docker, kubectl, lsof, ss and
 # ssh are fakes, so results never depend on the developer's machine.
@@ -28,14 +30,13 @@ _mock_cmd() {
 }
 
 _mock_missing() {
-  local name="$1" d newpath=""
+  local name="$1"
   rm -f "${MOCK_BIN:?}/${name:?}"
-  local IFS=':'
-  for d in $PATH; do
-    [[ -x "${d}/${name}" ]] && continue
-    newpath="${newpath:+${newpath}:}${d}"
-  done
-  export PATH="$newpath"
+  # Shadow dirs (not dropped dirs): on Linux docker lives in /usr/bin next to
+  # bash and env, and removing /usr/bin from PATH breaks everything.
+  _MOCK_SHADOW_N=$(( ${_MOCK_SHADOW_N:-0} + 1 ))
+  PATH=$(_path_without "$name" "${MOCK_BIN:?}/.shadow/${_MOCK_SHADOW_N}")
+  export PATH
 }
 
 _mock_cleanup() {

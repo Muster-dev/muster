@@ -159,7 +159,7 @@ out=$("$M" ask --server edge --yes "is everything healthy?" </dev/null 2>&1) && 
 _test_eq "exits 0" "0" "$rc"
 _test_file_exists "consent file" "$SF"
 _test_eq "consent recorded for the server" "true" "$(jq -r .servers.edge.consent "$SF")"
-_test_eq "consent file is 0600" "600" "$(stat -f '%Lp' "$SF" 2>/dev/null || stat -c '%a' "$SF")"
+_test_eq "consent file is 0600" "600" "$(_file_mode "$SF")"
 _test_contains "header names the server" "Server edge (cloud)" "$out"
 session=$(jq -c 'select(.path == "/api/assist/sessions") | .body' "$LOG")
 _test_eq "project from the server" "shop" "$(printf '%s' "$session" | jq -r .project)"
