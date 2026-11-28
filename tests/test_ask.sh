@@ -103,6 +103,8 @@ _test_eq "session project" "shop" "$(printf '%s' "$session" | jq -r .project)"
 _test_eq "context includes the failed service" "api" "$(printf '%s' "$session" | jq -r .context.failure.service)"
 _test_eq "context services" "api,web" "$(printf '%s' "$session" | jq -r '.context.services | join(",")')"
 _test_eq "bearer token sent" "Bearer mst_cli_testtoken123" "$(jq -r 'select(.path == "/api/assist/sessions") | .auth' "$LOG")"
+_test_eq "X-Muster-Client on every request" "0" "$(jq -r 'select((.client | test("^muster-cli/[^ ]+ \\([a-z]+; bash [0-9]+\\.[0-9]+\\)$")) | not) | .path' "$LOG" | wc -l | tr -d ' ')"
+_test_contains "client header names the muster version" "muster-cli/" "$(jq -r 'select(.path == "/api/assist/sessions") | .client' "$LOG")"
 r1=$(jq -c 'select(.body.tool_results) | .body.tool_results' "$LOG" | sed -n 1p)
 _test_eq "both read results in one turn" "tu_status,tu_logs" "$(printf '%s' "$r1" | jq -r 'map(.tool_use_id) | join(",")')"
 _test_contains "status result is muster status --json" '"services"' "$(printf '%s' "$r1" | jq -r '.[0].content')"
@@ -240,6 +242,25 @@ _test_contains "402 prints the upgrade URL" "https://cloud.example.test/billing"
 out=$("$M" ask --json "x" </dev/null 2>/dev/null) && rc=0 || rc=$?
 _test_eq "402 --json error code" "payment_required" "$(printf '%s\n' "$out" | jq -r 'select(.type == "error") | .error')"
 _test_eq "402 --json upgrade_url" "https://cloud.example.test/billing" "$(printf '%s\n' "$out" | jq -r 'select(.type == "error") | .upgrade_url')"
+
+echo "  Official client header / outdated client"
+start_server normal
+MUSTER_CLIENT_UI="muster-tui/0.4.1" "$M" ask "x" </dev/null >/dev/null 2>&1 || true
+_test_contains "MUSTER_CLIENT_UI appended" ") muster-tui/0.4.1" "$(jq -r 'select(.path == "/api/assist/sessions") | .client' "$LOG")"
+start_server normal
+MUSTER_CLIENT_UI=$'evil\r\nX-Injected: 1' "$M" ask "x" </dev/null >/dev/null 2>&1 || true
+_test_contains "MUSTER_CLIENT_UI sanitized (no CR/LF/colon: can't inject headers)" ") evilX-Injected1" "$(jq -r 'select(.path == "/api/assist/sessions") | .client' "$LOG")"
+start_server outdated
+out=$("$M" ask "x" </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "426 exits 1" "1" "$rc"
+_test_contains "426 says run muster update" "too old for Fleet Cloud — run muster update" "$out"
+_test_contains "426 shows the minimum version" "9.9.9" "$out"
+out=$("$M" ask --json "x" </dev/null 2>/dev/null) && rc=0 || rc=$?
+_test_eq "426 --json error code" "client_outdated" "$(printf '%s\n' "$out" | jq -r 'select(.type == "error") | .error')"
+_test_eq "426 --json min_version" "9.9.9" "$(printf '%s\n' "$out" | jq -r 'select(.type == "error") | .min_version')"
+start_server unsupported
+out=$("$M" ask --json "x" </dev/null 2>/dev/null) && rc=0 || rc=$?
+_test_eq "403 client_unsupported --json" "client_unsupported" "$(printf '%s\n' "$out" | jq -r 'select(.type == "error") | .error')"
 
 start_server 401
 out=$("$M" ask "x" </dev/null 2>&1) && rc=0 || rc=$?

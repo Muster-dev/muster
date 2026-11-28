@@ -58,6 +58,13 @@ _settings_global_cli() {
     return 0
   fi
 
+  # Bring-your-own AI provider for muster ask (keys go to the keychain)
+  if [[ "$key" == ai.* ]]; then
+    source "$MUSTER_ROOT/lib/core/ai_provider.sh"
+    _ai_settings_cli "$key" "$@"
+    return $?
+  fi
+
   # Validate key
   case "$key" in
     tui_mode|color_mode|log_color_mode|log_retention_days|default_stack|default_health_timeout|scanner_exclude|update_check|update_mode|minimal|machine_role|deploy_password|signing|service_lock_timeout|deploy_name|assistant) ;;

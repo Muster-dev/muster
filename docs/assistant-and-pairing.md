@@ -6,6 +6,27 @@ Paid AI assistant for troubleshooting and actions. Server: `https://cloud.getmus
 - CLI / TUI: `Authorization: Bearer mst_cli_…` (the token from `muster cloud login`). The server validates it by calling the relay admin API `POST /api/v1/tokens/introspect {"token": "mst_cli_…"}` → `200 {"active": true, "token_id", "org_id", "name"}` or `200 {"active": false}` (relay ≥ 0.3.3, admin-auth, never logs the token).
 - Web: Clerk session; org_id = `org_<clerkUserId>`.
 
+## Official client identification (`X-Muster-Client`)
+Every HTTP request the official muster CLI makes to Fleet Cloud (assistant endpoints `/api/assist/*`, device login `/api/v1/device/code` and `/api/v1/device/token`, and the relay health check used by `muster cloud status`) sends:
+
+```
+X-Muster-Client: muster-cli/<MUSTER_VERSION> (<os>; bash <major>.<minor>)[ <MUSTER_CLIENT_UI>]
+```
+
+- `<MUSTER_VERSION>`: the CLI version (`0.7.3`; `dev` for an unversioned checkout).
+- `<os>`: `macos`, `linux`, or the lowercase `uname -s` otherwise.
+- `bash <major>.<minor>`: from `BASH_VERSINFO`, for example `bash 3.2` or `bash 5.2`.
+- `MUSTER_CLIENT_UI`: muster-tui sets this environment variable (for example `muster-tui/0.4.1`) when it spawns muster. If it's set, it is appended after one space. The client keeps only `[A-Za-z0-9._/+-]` and at most 80 characters, so the value can't inject header lines.
+- Examples: `muster-cli/0.7.3 (macos; bash 3.2)`, `muster-cli/0.8.0 (linux; bash 5.2) muster-tui/0.4.1`.
+- The `User-Agent: muster/<version>` header is still sent too.
+- The header identifies the client. It is not authentication: anyone can copy it.
+
+The server may require the header and refuse clients that are unknown or too old:
+- `426 Upgrade Required` with `{"error":"client_outdated","min_version":"x.y.z"}`: the CLI is older than `min_version`.
+- `403` with `{"error":"client_unsupported"}`: the client is unknown or blocked.
+
+In either case the CLI prints `This version of muster is too old for Fleet Cloud — run muster update` (plus `Fleet Cloud needs muster x.y.z or newer` when `min_version` is given) and exits 1. With `muster ask --json` it emits `{"type":"error","error":"client_outdated"|"client_unsupported","message","client_version","min_version"?}`. `muster cloud status --json` reports `"client_outdated": true` when the relay's health check answers 426. Requests to third-party AI providers (`muster ask --provider`) never carry this header.
+
 ## Billing / entitlement
 - Per org: plan `free` (5 lifetime trial sessions) or `pro` (Stripe subscription; monthly session allowance, configurable, default 100; overage metered or blocked per config).
 - A "session" = one conversation (`POST /api/assist/sessions`). Token usage is recorded per turn (input, output, cache read/write) for the usage meter.
@@ -82,6 +103,9 @@ Remote sessions (`--server`):
 
 ## Redaction (client side, before anything leaves the machine; server re-applies)
 Mask: values of keys matching /(pass(word)?|secret|token|api[_-]?key|private[_-]?key|credential|auth)/i in env/JSON/YAML/`KEY=VALUE`; bearer tokens; `mst_*` tokens; AWS keys (AKIA…), GitHub tokens (ghp_/gho_/github_pat_), Slack/Discord webhooks, JWTs, PEM blocks, URLs with user:pass@; anything from `.env`. Replace with `‹redacted›`.
+
+## Bring your own AI (client-only)
+`muster ask --provider anthropic|openai|openai-compatible|ollama` runs the agent loop in the CLI against the user's own provider, with none of the endpoints above. It offers the same tools (schemas in `lib/core/assistant_tools.json`) with the same client-side validation, approvals and redaction, and an open system prompt (`lib/core/assistant_prompt.md`, independent of the hosted prompt). For muster-tui it emits the same NDJSON events, with `session.plan: "byo"` plus `provider`/`model`. Guide: [assistant.md](assistant.md#bring-your-own-ai---provider).
 
 ## Opt-in
 Per project: first use asks "Send redacted logs and config from <project> to the Muster Assistant?" and stores consent in `.muster/assistant.json` (gitignored) — or `muster ask --yes` in CI. Global kill switch: `muster settings --global assistant off`.

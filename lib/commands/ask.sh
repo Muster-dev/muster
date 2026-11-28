@@ -11,6 +11,8 @@ source "$MUSTER_ROOT/lib/core/cloud.sh"
 source "$MUSTER_ROOT/lib/core/credentials.sh"
 source "$MUSTER_ROOT/lib/core/redact.sh"
 source "$MUSTER_ROOT/lib/core/assistant.sh"
+source "$MUSTER_ROOT/lib/core/ai_provider.sh"
+source "$MUSTER_ROOT/lib/commands/ask_byo.sh"
 
 # Max characters of one tool result sent to the server (the tail is kept)
 _ASK_MAX_RESULT=30000
@@ -40,6 +42,8 @@ _ASK_SERVER=""
 _ASK_SERVER_TRANSPORT=""
 # .env whose values are masked in results ("" in remote mode)
 _ASK_ENV_FILE=""
+# Bring your own AI (--provider): "" = the hosted Muster Assistant
+_ASK_PROVIDER=""
 
 # ── Output helpers ──
 
@@ -91,10 +95,17 @@ _ask_help() {
   echo "or SSH muster mode), and deploy/rollback/restart run there after you"
   echo "approve them. Config, hook files and doctor aren't available remotely."
   echo ""
-  echo "Requires a Fleet Cloud login (muster cloud login). Logs, config and hook"
+  echo "By default it uses the hosted Muster Assistant, which needs a Fleet Cloud"
+  echo "login (muster cloud login). With --provider it runs the same assistant"
+  echo "against your own AI instead (no login): anthropic, openai, ollama (local,"
+  echo "works offline) or openai-compatible --base-url <url>. Logs, config and hook"
   echo "contents are redacted on this machine before anything is sent."
   echo ""
   echo "Flags:"
+  echo "  --provider <p>    Your own AI: anthropic | openai | openai-compatible | ollama"
+  echo "                    (default: ai.provider setting; 'muster' = hosted)"
+  echo "  --model <name>    Model for --provider (default per provider, or ai.model)"
+  echo "  --base-url <url>  API base URL (required for openai-compatible)"
   echo "  --server <name>   Ask about a fleet server (muster fleet list)"
   echo "  --yes, -y         Consent to sending redacted project data (non-interactive)"
   echo "  --allow-actions   Without a terminal, approve action tools automatically"
@@ -108,6 +119,15 @@ _ask_help() {
   echo "  muster ask \"why did api fail?\""
   echo "  muster ask                      # interactive, uses the last failed deploy"
   echo "  muster ask --server prod-1 \"why is web slow?\""
+  echo "  muster ask --provider anthropic \"why did api fail?\"   # ANTHROPIC_API_KEY"
+  echo "  muster ask --provider openai --model gpt-5-mini         # OPENAI_API_KEY"
+  echo "  muster ask --provider ollama --model qwen3              # local, offline"
+  echo "  muster ask --provider openai-compatible --base-url https://openrouter.ai/api/v1 \\"
+  echo "             --model anthropic/claude-sonnet-5.5          # MUSTER_AI_API_KEY"
+  echo ""
+  echo "Your own AI: keys come from MUSTER_AI_API_KEY / OPENAI_API_KEY /"
+  echo "ANTHROPIC_API_KEY or the keychain (muster settings --global ai.api_key set)."
+  echo "Make it the default: muster settings --global ai.provider <p>"
   echo ""
   echo "Turn it off on this machine: muster settings --global assistant off"
 }
@@ -337,6 +357,7 @@ _ask_post() {
     -H @"$_ASK_TMP/auth" \
     -H 'Content-Type: application/json' \
     -H "User-Agent: muster/${MUSTER_VERSION:-dev}" \
+    -H "$(_muster_client_header)" \
     -X POST --data-binary @"$body_file" "$url" 2>"$_ASK_TMP/curl_err"); then
     _ASK_HTTP_STATUS="000"
     _ASK_HTTP_BODY=""
@@ -352,6 +373,16 @@ _ask_http_error() {
   local code msg upgrade
   code=$(printf '%s' "$body" | jq -r '.error // empty' 2>/dev/null)
   msg=$(printf '%s' "$body" | jq -r '.message // empty' 2>/dev/null)
+  # Outdated / unknown client (426 client_outdated, 403 client_unsupported)
+  if _cloud_client_rejected "$status" "$body"; then
+    _ask_fail "$_CLOUD_REJECT_CODE" "$_CLOUD_REJECT_MSG" \
+      "$(jq -cn --arg v "$_CLOUD_REJECT_MIN" --arg c "${MUSTER_VERSION:-dev}" \
+        '{client_version: $c} + (if $v == "" then {} else {min_version: $v} end)')"
+    if [[ "$_ASK_JSON" != "true" && -n "$_CLOUD_REJECT_MIN" ]]; then
+      printf '  %bFleet Cloud needs muster %s or newer (this is %s).%b\n' "$DIM" "$_CLOUD_REJECT_MIN" "${MUSTER_VERSION:-dev}" "$RESET"
+    fi
+    return 1
+  fi
   case "$status" in
     000)
       local cerr=""
@@ -475,6 +506,7 @@ _ask_stream_turn() {
     -H 'Content-Type: application/json' \
     -H 'Accept: text/event-stream' \
     -H "User-Agent: muster/${MUSTER_VERSION:-dev}" \
+    -H "$(_muster_client_header)" \
     -X POST --data-binary @"$body_file" "$url" 2>"$_ASK_TMP/curl_err" |
     jq --unbuffered -Rr "$_ASK_SSE_JQ" 2>/dev/null)
 
@@ -1479,7 +1511,7 @@ _ask_build_context() {
 # ── Main ──
 
 cmd_ask() {
-  local question="" give_consent=false
+  local question="" give_consent=false provider_flag="" model_flag="" base_flag=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       -h | --help)
@@ -1499,6 +1531,21 @@ cmd_ask() {
         shift
         ;;
       --server=*) _ASK_SERVER="${1#--server=}" ;;
+      --provider | --model | --base-url)
+        if [[ $# -lt 2 || -z "$2" ]]; then
+          err "$1 needs a value (see: muster ask --help)"
+          return 1
+        fi
+        case "$1" in
+          --provider) provider_flag="$2" ;;
+          --model) model_flag="$2" ;;
+          --base-url) base_flag="$2" ;;
+        esac
+        shift
+        ;;
+      --provider=*) provider_flag="${1#--provider=}" ;;
+      --model=*) model_flag="${1#--model=}" ;;
+      --base-url=*) base_flag="${1#--base-url=}" ;;
       --)
         shift
         question="${question:+$question }$*"
@@ -1528,6 +1575,21 @@ cmd_ask() {
     return 1
   fi
 
+  # Hosted or your own AI provider
+  _ASK_PROVIDER="$provider_flag"
+  [[ -z "$_ASK_PROVIDER" ]] && _ASK_PROVIDER=$(_ai_default_provider)
+  case "$_ASK_PROVIDER" in
+    muster | hosted) _ASK_PROVIDER="" ;;
+  esac
+  if [[ -z "$_ASK_PROVIDER" && -n "${model_flag}${base_flag}" ]]; then
+    _ask_fail "provider_required" "--model and --base-url need --provider (anthropic, openai, openai-compatible, ollama)"
+    return 1
+  fi
+  if [[ -n "$_ASK_PROVIDER" ]] && ! _ai_resolve "$_ASK_PROVIDER" "$model_flag" "$base_flag"; then
+    _ask_fail "$_AI_ERR_CODE" "$_AI_ERR"
+    return 1
+  fi
+
   local config="" project_name="" s
   if [[ -n "$_ASK_SERVER" ]]; then
     _ask_remote_setup || return 1
@@ -1552,9 +1614,10 @@ cmd_ask() {
     done < <(jq -r '.services // {} | keys[]' "$config" 2>/dev/null)
   fi
 
-  local token
-  token=$(_assistant_token)
-  if [[ -z "$token" ]]; then
+  local token="" dest="the Muster Assistant"
+  [[ -n "$_ASK_PROVIDER" ]] && dest=$(_byo_dest_label)
+  [[ -z "$_ASK_PROVIDER" ]] && token=$(_assistant_token)
+  if [[ -z "$_ASK_PROVIDER" && -z "$token" ]]; then
     _ask_fail "not_logged_in" "The Muster Assistant needs a Fleet Cloud login."
     [[ "$_ASK_JSON" == "true" ]] || printf '  %bSign in with: muster cloud login%b\n' "$DIM" "$RESET"
     return 1
@@ -1562,11 +1625,11 @@ cmd_ask() {
 
   # Consent: per project, or per server in remote mode
   if [[ -n "$_ASK_SERVER" ]]; then
-    if ! _assistant_server_has_consent "$_ASK_SERVER"; then
+    if ! _assistant_server_has_consent "$_ASK_SERVER" "$_ASK_PROVIDER"; then
       if [[ "$give_consent" != "true" ]]; then
         if [[ "$_ASK_TTY" == "true" ]]; then
           echo ""
-          printf '  Send redacted status, logs and history from server %b%s%b to the Muster Assistant? [y/N] ' "$BOLD" "$_ASK_SERVER" "$RESET"
+          printf '  Send redacted status, logs and history from server %b%s%b to %s? [y/N] ' "$BOLD" "$_ASK_SERVER" "$RESET" "$dest"
           local sans=""
           IFS= read -r sans || sans=""
           case "$sans" in
@@ -1577,12 +1640,12 @@ cmd_ask() {
               ;;
           esac
         else
-          _ask_fail "consent_required" "Sending data from server ${_ASK_SERVER} to the Muster Assistant needs your consent."
+          _ask_fail "consent_required" "Sending data from server ${_ASK_SERVER} to ${dest} needs your consent."
           [[ "$_ASK_JSON" == "true" ]] || printf '  %bRun muster ask --server %s once in a terminal, or pass --yes.%b\n' "$DIM" "$_ASK_SERVER" "$RESET"
           return 1
         fi
       fi
-      _assistant_save_server_consent "$_ASK_SERVER" || {
+      _assistant_save_server_consent "$_ASK_SERVER" "$_ASK_PROVIDER" || {
         _ask_fail "consent_write_failed" "Couldn't save consent to ~/.muster/assistant/servers.json"
         return 1
       }
@@ -1590,11 +1653,11 @@ cmd_ask() {
   else
     project_name=$(jq -r '.project // .name // empty' "$config" 2>/dev/null)
     [[ -z "$project_name" ]] && project_name=$(basename "$_ASK_PROJECT")
-    if ! _assistant_has_consent "$_ASK_PROJECT"; then
+    if ! _assistant_has_consent "$_ASK_PROJECT" "$_ASK_PROVIDER"; then
       if [[ "$give_consent" != "true" ]]; then
         if [[ "$_ASK_TTY" == "true" ]]; then
           echo ""
-          printf '  Send redacted logs and config from %b%s%b to the Muster Assistant? [y/N] ' "$BOLD" "$project_name" "$RESET"
+          printf '  Send redacted logs and config from %b%s%b to %s? [y/N] ' "$BOLD" "$project_name" "$RESET" "$dest"
           local ans=""
           IFS= read -r ans || ans=""
           case "$ans" in
@@ -1605,12 +1668,12 @@ cmd_ask() {
               ;;
           esac
         else
-          _ask_fail "consent_required" "Sending project data to the Muster Assistant needs your consent for ${project_name}."
+          _ask_fail "consent_required" "Sending project data to ${dest} needs your consent for ${project_name}."
           [[ "$_ASK_JSON" == "true" ]] || printf '  %bRun muster ask once in a terminal, or pass --yes.%b\n' "$DIM" "$RESET"
           return 1
         fi
       fi
-      _assistant_save_consent "$_ASK_PROJECT" || {
+      _assistant_save_consent "$_ASK_PROJECT" "$_ASK_PROVIDER" || {
         _ask_fail "consent_write_failed" "Couldn't save consent to .muster/assistant.json"
         return 1
       }
@@ -1639,9 +1702,11 @@ cmd_ask() {
   _ASK_TMP=$(mktemp -d "${TMPDIR:-/tmp}/muster-ask.XXXXXX") || return 1
   chmod 700 "$_ASK_TMP"
   trap '_ask_interrupt' INT TERM
-  _ask_auth_header "$token"
-  token=""
-  _ASK_BASE=$(_assistant_url)
+  if [[ -z "$_ASK_PROVIDER" ]]; then
+    _ask_auth_header "$token"
+    token=""
+    _ASK_BASE=$(_assistant_url)
+  fi
   _ASK_RESULTS_FILE="$_ASK_TMP/results"
 
   local failure=""
@@ -1680,6 +1745,22 @@ cmd_ask() {
     _ask_fail "context_failed" "Couldn't build the (redacted) project context"
     _ask_cleanup
     return 1
+  fi
+
+  # Your own AI: the whole agent loop runs here (lib/commands/ask_byo.sh)
+  if [[ -n "$_ASK_PROVIDER" ]]; then
+    # Everything that leaves the machine goes through redaction
+    ctx=$(printf '%s' "$ctx" | redact_text "$_ASK_ENV_FILE") || ctx=""
+    if ! printf '%s' "$ctx" | jq -e . >/dev/null 2>&1; then
+      _ask_fail "context_failed" "Couldn't build the (redacted) project context"
+      _ask_cleanup
+      return 1
+    fi
+    local brc=0
+    _ask_byo_run "$question" "$ctx" "$project_name" "$failure" || brc=$?
+    trap - INT TERM
+    _ask_cleanup
+    return "$brc"
   fi
   jq -cn --arg p "$project_name" --argjson c "$ctx" '{project: $p, context: $c}' > "$_ASK_TMP/body"
   _ask_post "${_ASK_BASE}/api/assist/sessions" "$_ASK_TMP/body" || true

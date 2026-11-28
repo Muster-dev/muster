@@ -4,6 +4,8 @@ The Muster Assistant is a paid Fleet Cloud feature that helps with troubleshooti
 
 The protocol is in [assistant-and-pairing.md](assistant-and-pairing.md). The server runs the model and keeps the conversation. Tools run locally, inside muster, and only their redacted results leave the machine.
 
+Don't want the hosted service? Use your own AI provider instead (Anthropic, OpenAI, Ollama, or any OpenAI-compatible API): [Bring your own AI](#bring-your-own-ai---provider). It needs no Fleet Cloud account, and with Ollama it works fully offline.
+
 ## Quick start
 
 ```bash
@@ -47,6 +49,92 @@ muster ask --server byricky "why is web slow?"     # from any directory
 | `read_config`, `read_hook`, `muster_doctor`, `propose_hook_edit` | Not available. The tool result is an error: "not available for remote servers yet — run muster ask inside the project on that server". A hook edit is refused before any approval prompt. |
 
 Approvals work the same as local mode: the prompt is `Run this on <server>? [y/N]`, or pass `--allow-actions` without a terminal, or send `{"approve": id}` in `--json` mode. Hooks must already be approved on the server itself (`muster hooks approve` there). muster never passes `--yes` to a remote deploy or rollback.
+
+## Bring your own AI (`--provider`)
+
+`muster ask --provider <p>` runs the same assistant against your own AI provider. It uses the same tools, input validation, approvals, redaction, `--server` mode and `--json` events as the hosted service. The difference is where the agent loop runs: on your machine, between muster and your provider. There's no Fleet Cloud login and no session allowance. You pay your provider directly.
+
+| Provider | API used | Key | Default model |
+|----------|----------|-----|---------------|
+| `anthropic` | Messages API, streaming (`POST https://api.anthropic.com/v1/messages`, `anthropic-version: 2026-10-21`) | `ANTHROPIC_API_KEY` | `claude-opus-5-5` |
+| `openai` | Chat Completions, streaming (`POST https://api.openai.com/v1/chat/completions`) | `OPENAI_API_KEY` | `gpt-5` |
+| `openai-compatible` | Chat Completions at `--base-url` (OpenRouter, LM Studio, vLLM, Groq, Together, llama.cpp server…) | `MUSTER_AI_API_KEY` (optional) | none, `--model` is required |
+| `ollama` | Native chat API, streaming NDJSON (`POST http://localhost:11434/api/chat`) | none | `llama3.1` |
+
+The OpenAI-style providers use Chat Completions rather than the Responses API. It's the one format that OpenAI, every OpenAI-compatible server and the same streaming parser all share. Ollama uses its native API so muster can raise the context window (`num_ctx`, default 16384; set `MUSTER_OLLAMA_NUM_CTX`). Ollama's default window is too small for the system prompt plus the tool definitions.
+
+### Examples
+
+```bash
+# Anthropic
+export ANTHROPIC_API_KEY=…                       # or store it (below)
+muster ask --provider anthropic "why did api fail?"
+muster ask --provider anthropic --model claude-sonnet-5-5
+
+# OpenAI
+export OPENAI_API_KEY=…
+muster ask --provider openai --model gpt-5-mini "why is web unhealthy?"
+
+# Ollama: local, works with no network at all
+ollama pull qwen3                                # pick a model that supports tools
+muster ask --provider ollama --model qwen3 "why did api fail?"
+
+# Any OpenAI-compatible API
+export MUSTER_AI_API_KEY=…
+muster ask --provider openai-compatible --base-url https://openrouter.ai/api/v1 --model anthropic/claude-sonnet-5.5
+muster ask --provider openai-compatible --base-url http://localhost:1234/v1 --model qwen2.5-coder   # LM Studio, no key
+muster ask --provider openai-compatible --base-url https://api.groq.com/openai/v1 --model llama-3.3-70b-versatile
+
+# A fleet server, with your own AI
+muster ask --server prod-1 --provider anthropic "why is web slow?"
+```
+
+### Make it the default
+
+```bash
+muster settings --global ai.provider anthropic     # plain `muster ask` now uses it
+muster settings --global ai.model claude-sonnet-5-5
+muster settings --global ai.base_url https://…     # openai-compatible / remote ollama
+muster settings --global ai.api_key set            # prompts without echo; or: printf %s "$KEY" | muster settings --global ai.api_key set
+muster settings --global ai.api_key                # "set for anthropic (keychain)" / "not set"
+muster settings --global ai.api_key off            # remove the stored key
+muster settings --global ai.provider off           # back to the hosted assistant
+```
+
+`--provider muster` uses the hosted assistant for one run even when `ai.provider` is set. `ai.model` and `ai.base_url` apply only to the provider named in `ai.provider`. The environment variables `MUSTER_AI_PROVIDER`, `MUSTER_AI_MODEL` and `MUSTER_AI_BASE_URL` override the settings. When `ai.provider` is set, the deploy failure menu offers **Explain with AI** without a Fleet Cloud login.
+
+### Keys
+
+muster looks for a key in this order: `MUSTER_AI_API_KEY`, then the provider's own variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), then the stored key. `ai.api_key set` stores it in the system keychain (macOS Keychain, or `secret-tool` on Linux). On a machine without a keychain it goes in `~/.muster/tokens/ai.json` (mode 0600). It is never written to `settings.json`, never passed on a command line (it reaches `curl` through a 0600 header file, and reaches the keychain on stdin), and never printed or logged. muster refuses to send a key over plain `http://` to anything other than localhost.
+
+### Privacy
+
+- **Your data goes to the provider you chose**, and to no one else. Muster's servers aren't involved. The banner says where it goes: `Sends redacted data to Anthropic (api.anthropic.com)`, or `Runs on this machine (localhost:11434) · nothing leaves it` for a local endpoint.
+- The same redaction as the hosted mode runs on everything before it is sent: the session context, every tool result, and your question too. It fails closed. Provider error messages are redacted before they're shown.
+- Consent is separate for each provider. Saying yes to the hosted assistant doesn't cover OpenAI, and saying yes to OpenAI doesn't cover Anthropic. It's stored in `.muster/assistant.json` under `providers` (or in `~/.muster/assistant/servers.json` for `--server`). `--yes` gives it without a prompt. `assistant off` turns BYO mode off too.
+- The provider's own data retention and training policies apply. Check them, or use Ollama to keep everything local.
+
+### How it works
+
+The system prompt is open source: [`lib/core/assistant_prompt.md`](../lib/core/assistant_prompt.md). It covers muster concepts, a troubleshooting method, approval rules and redaction rules, and it is independent of the hosted service's prompt. The tool schemas are in [`lib/core/assistant_tools.json`](../lib/core/assistant_tools.json). The project context (stack, services, the last failure, all redacted) is appended to the prompt. The model only proposes tool calls. muster validates each one, decides read vs action itself, writes the approval summary itself (`Roll back api to the previous version`, never text from the model) and runs it. With `--server`, the tools that can't run remotely aren't offered to the model at all.
+
+| Limit | Default | Change it |
+|-------|---------|-----------|
+| Tool rounds per question | 25 | `MUSTER_AI_MAX_TURNS` / `ai.max_turns` (1–100) |
+| Output tokens per response | 16000 (Anthropic, OpenAI); the server's default otherwise | `MUSTER_AI_MAX_TOKENS` / `ai.max_tokens` |
+| Effort (Anthropic only) | the model's default | `MUSTER_AI_EFFORT` / `ai.effort` (`low` … `max`) |
+| Request timeout | 600 s | `MUSTER_AI_TIMEOUT` |
+| Conversation size | 600 KB | `MUSTER_AI_MAX_CONTEXT` |
+| Characters per tool result | 30000 (the tail is kept) | (same as hosted) |
+
+Errors: `401/403` → `<Provider> rejected the API key` plus where the key came from (`provider_unauthorized`). `404` → `model_not_found` (Ollama adds `ollama pull <model>`). Other `4xx` → `provider_error`, with the provider's message. `429`, `5xx`, `529`, overloaded streams and dropped connections are retried twice with backoff (`Retry-After` is honoured, up to 30 s), then reported as `provider_rate_limited` / `provider_unavailable` / `stream_interrupted`. An unreachable endpoint → `provider_unreachable` (Ollama adds `Is Ollama running? Start it with: ollama serve`). Ctrl+C stops the stream and exits 130.
+
+### Limits by provider
+
+- **anthropic**: thinking blocks are passed back unchanged, signatures included. Fallback models and server-side tools aren't used. For the real API (`api.anthropic.com`), requests also turn on prompt caching and streamed tool input. For other base URLs (proxies), those fields are left out.
+- **openai**: Chat Completions only, so reasoning summaries aren't shown. `max_completion_tokens` is sent. `temperature` isn't.
+- **openai-compatible**: tool calling depends on the server and the model. Models without tool support answer from the context alone and never call a tool. Usage numbers are reported only if the server sends them.
+- **ollama**: pick a model with tool support (`qwen3`, `llama3.1`, `mistral-nemo`…). Small models make more invalid tool calls; muster refuses those with an error result, as in hosted mode. Thinking output isn't shown.
 
 ## A session
 
@@ -121,6 +209,9 @@ muster settings --global assistant off   # on to re-enable
 
 | Flag | Effect |
 |------|--------|
+| `--provider <p>` | Your own AI: `anthropic`, `openai`, `openai-compatible`, `ollama` (`muster` = hosted). Default: `ai.provider` |
+| `--model <name>` | Model for `--provider` |
+| `--base-url <url>` | API base URL (required for `openai-compatible`) |
 | `--server <name>` | Ask about a fleet server instead of a local project (above) |
 | `--yes`, `-y` | Consent for this project (or `--server`) without a prompt |
 | `--allow-actions` | Without a terminal, approve action tools automatically |
@@ -138,13 +229,14 @@ muster settings --global assistant off   # on to re-enable
 | `--server` push-mode server, no fleet, no muster-tunnel | `push_mode` / `no_fleet` / `no_tunnel` |
 | `--server` unreachable | `Couldn't get status from <server>: …` (`server_unreachable`), no session used |
 | Stream cut off | `The connection dropped before the answer finished.` |
+| This muster is too old for Fleet Cloud (426 / 403 `client_unsupported`) | `This version of muster is too old for Fleet Cloud — run muster update` (`client_outdated` / `client_unsupported`, with `min_version`) |
 | Ctrl+C | `Cancelled.`, exit 130 |
 
 Override the server with `MUSTER_ASSIST_URL` (or the global setting `cloud.assist_url`). The default is `https://cloud.getmuster.dev`.
 
 ## Deploy integration
 
-- When an interactive deploy fails, the recovery menu gains an **Explain with AI** option, shown only if you're logged in to Fleet Cloud and the assistant is not turned off. It runs `muster ask --read-only` with the failed service, exit code and log as context, then returns to the same menu so you can Retry or Roll back.
+- When an interactive deploy fails, the recovery menu gains an **Explain with AI** option, shown only if you're logged in to Fleet Cloud (or have set `ai.provider`) and the assistant is not turned off. It runs `muster ask --read-only` with the failed service, exit code and log as context, then returns to the same menu so you can Retry or Roll back.
 - When a deploy fails without a terminal, muster prints `Get help: muster ask`.
 - Run `muster ask` with no question after a failed deploy and it asks "Why did the <svc> deploy fail, and how do I fix it?", using the last failed deploy as context.
 
@@ -155,10 +247,11 @@ Every stdout line is a JSON object.
 - **Server events are passed through unchanged:** `text`, `thinking_summary`, `tool_request`, `turn_end`, `error`.
 - **Local events:**
   - `{"type":"session","session_id","plan","remaining_sessions","server"?,"transport"?}` (`server`/`transport` only with `--server`)
+  - With `--provider`, muster emits `text`, `tool_request` (with `kind` and `summary` decided by the client), `turn_end` (`stop_reason`, `usage`) and `error` itself, in the same shapes. The session event is `{"type":"session","session_id":"byo_…","plan":"byo","provider","model","endpoint","local"}`, with no `remaining_sessions`.
   - `{"type":"tool_running","tool_use_id","name","kind","summary"}`
   - `{"type":"approval_needed","tool_use_id","name","summary","input","diff"?,"server"?}` (`diff` is included for hook edits; `server` with `--server`, where the action will run)
   - `{"type":"tool_result","tool_use_id","name","is_error","content"}`: the redacted content as sent to the server
-  - `{"type":"retrying","attempt"}`: a dropped connection, rate limit or busy server; the same turn is resent (up to 2 times). Text streamed before the retry may repeat.
+  - `{"type":"retrying","attempt","reason"?}`: a dropped connection, rate limit or busy server; the same turn is resent (up to 2 times). Text streamed before the retry may repeat.
   - `{"type":"awaiting_input"}`: the answer is finished
   - `{"type":"done","session_id","ok"}`
   - `{"type":"cancelled"}`
