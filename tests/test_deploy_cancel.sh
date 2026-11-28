@@ -28,7 +28,7 @@ for mode in plain json; do
     tok=$(jq -r '.tokens | length' "$HOME/.muster/tokens/auth.json" 2>/dev/null || echo 0)
     if [[ "$tok" == "0" || ! -f "$HOME/.muster/tokens/auth.json" ]]; then
       export MUSTER_TOKEN
-      MUSTER_TOKEN=$("$M" auth create t --scope admin 2>/dev/null | awk '/Token:/{print $2; exit}')
+      MUSTER_TOKEN=$("$M" auth create t --scope admin 2>/dev/null | awk '/Token:/ && !t {t = $2} END {print t}')
     fi
     args=(deploy --json slow)
   fi
