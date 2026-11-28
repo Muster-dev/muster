@@ -376,6 +376,8 @@ _ro_ev() {
 
 _ro_ev_step() {
   # Usage: _ro_ev_step step weight status
+  # Step timing for `muster insights` (lib/core/perf.sh; no-op unless deploying)
+  declare -F _perf_ro_step >/dev/null 2>&1 && _perf_ro_step "$1" "$2" "$3"
   _ro_ev --arg s "$_RO_SVC" --arg strat "$_RO_TYPE" --argjson step "$1" --argjson total "$(_ro_stn total_steps 0)" \
     --argjson w "$2" --arg st "$3" --arg v "$(_ro_st candidate_version)" --arg sv "$(_ro_st stable_version)" \
     --arg p "$(_ro_step_pause "$1")" --argjson el "$(( $(_ro_now) - $(_ro_stn started_epoch "$(_ro_now)") ))" \
