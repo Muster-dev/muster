@@ -277,6 +277,22 @@ _dashboard_header() {
       status_label="loading"
     fi
 
+    # Blue-green/canary in flight: show it next to the health word
+    local _ro_mirror="${project_dir}/.muster/logs/.rollouts/${svc}.json"
+    if [[ -f "$_ro_mirror" ]] && has_cmd jq; then
+      local _ro_badge
+      _ro_badge=$(jq -r '
+        if .state == "paused" then "\(.strategy) \(.weight // 0)% paused"
+        elif .state == "awaiting_promotion" then "\(.strategy) awaiting promote"
+        elif .state == "degraded" then "\(.strategy) degraded"
+        elif (.state // "") != "" and .state != "idle" and .state != "completed" then "\(.strategy) \(.state)"
+        else empty end' "$_ro_mirror" 2>/dev/null)
+      if [[ -n "$_ro_badge" ]]; then
+        status_label="${_ro_badge} · ${status_label}"
+        status_color="$YELLOW"
+      fi
+    fi
+
     # Format service line
     local name
     name=$(config_get ".services.${svc}.name")
@@ -663,6 +679,115 @@ _dashboard_home() {
   done
 }
 
+# ── Submenus for the newer features ──
+
+# Rollouts: status, and promote/abort for a service with a live rollout
+_dashboard_rollouts_menu() {
+  local project_dir opts=() f svc st
+  project_dir="$(dirname "$CONFIG_FILE")"
+  opts[0]="Rollout status (muster rollout status)"
+  for f in "${project_dir}/.muster/logs/.rollouts"/*.json; do
+    [[ -f "$f" ]] || continue
+    svc=$(jq -r '.service // empty' "$f" 2>/dev/null)
+    st=$(jq -r '.state // empty' "$f" 2>/dev/null)
+    [[ "$svc" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
+    case "$st" in
+      paused|awaiting_promotion|degraded)
+        opts[${#opts[@]}]="Promote ${svc}"
+        opts[${#opts[@]}]="Abort ${svc}"
+        ;;
+    esac
+  done
+  opts[${#opts[@]}]="Back"
+  menu_select "Rollouts" "${opts[@]}"
+  case "$MENU_RESULT" in
+    "Rollout status"*)
+      ( source "$MUSTER_ROOT/lib/commands/rollout.sh"; cmd_rollout status )
+      _dashboard_pause
+      ;;
+    "Promote "*)
+      ( source "$MUSTER_ROOT/lib/commands/rollout.sh"; cmd_promote "${MENU_RESULT#Promote }" )
+      _dashboard_pause
+      ;;
+    "Abort "*)
+      ( source "$MUSTER_ROOT/lib/commands/rollout.sh"; cmd_abort "${MENU_RESULT#Abort }" )
+      _dashboard_pause
+      ;;
+  esac
+}
+
+# muster env / muster flag at a glance
+_dashboard_env_menu() {
+  menu_select "Env & flags" \
+    "Check env (muster env check)" \
+    "List keys (muster env list)" \
+    "List flags (muster flag list)" \
+    "Back"
+  case "$MENU_RESULT" in
+    "Check env"*) ( source "$MUSTER_ROOT/lib/commands/env.sh"; cmd_env check ); _dashboard_pause ;;
+    "List keys"*) ( source "$MUSTER_ROOT/lib/commands/env.sh"; cmd_env list ); _dashboard_pause ;;
+    "List flags"*) ( source "$MUSTER_ROOT/lib/commands/flag.sh"; cmd_flag list ); _dashboard_pause ;;
+  esac
+}
+
+# Assistant: about this project, or about one of the fleet servers
+_dashboard_ask_menu() {
+  local opts=("This project") m
+  if fleet_cfg_has_any 2>/dev/null || [[ -f "$(dirname "$CONFIG_FILE")/remotes.json" ]]; then
+    source "$MUSTER_ROOT/lib/core/fleet.sh"
+    if fleet_load_config 2>/dev/null; then
+      while IFS= read -r m; do
+        [[ -n "$m" ]] && opts[${#opts[@]}]="Server: ${m}"
+      done < <(fleet_machines 2>/dev/null)
+    fi
+  fi
+  opts[${#opts[@]}]="Back"
+  menu_select "Ask the assistant about" "${opts[@]}"
+  case "$MENU_RESULT" in
+    "This project")
+      ( source "$MUSTER_ROOT/lib/commands/ask.sh"; cmd_ask )
+      _dashboard_pause
+      ;;
+    "Server: "*)
+      ( source "$MUSTER_ROOT/lib/commands/ask.sh"; cmd_ask --server "${MENU_RESULT#Server: }" )
+      _dashboard_pause
+      ;;
+  esac
+}
+
+# One place to find the set-up-once features
+_dashboard_integrations_menu() {
+  local project_dir env_label="Set up env + secrets (muster env init)"
+  project_dir="$(dirname "$CONFIG_FILE")"
+  [[ -d "${project_dir}/.muster/env" ]] && env_label="Env + secrets: check (muster env check)"
+  menu_select "Integrations" \
+    "GitHub Actions workflow (muster ci init github)" \
+    "GitLab CI pipeline (muster ci init gitlab)" \
+    "Claude / Cursor / VS Code (muster mcp install)" \
+    "$env_label" \
+    "Fleet Cloud: pair this server (muster cloud connect)" \
+    "Shell completion (muster completion)" \
+    "Back"
+  case "$MENU_RESULT" in
+    "GitHub Actions"*) ( source "$MUSTER_ROOT/lib/commands/ci.sh"; cmd_ci init github ); _dashboard_pause ;;
+    "GitLab CI"*) ( source "$MUSTER_ROOT/lib/commands/ci.sh"; cmd_ci init gitlab ); _dashboard_pause ;;
+    "Claude / Cursor"*)
+      menu_select "Which MCP client?" "claude" "claude-desktop" "cursor" "vscode" "Back"
+      case "$MENU_RESULT" in
+        Back|__back__) ;;
+        *) ( source "$MUSTER_ROOT/lib/commands/mcp.sh"; cmd_mcp install "$MENU_RESULT" ); _dashboard_pause ;;
+      esac
+      ;;
+    "Set up env"*) ( source "$MUSTER_ROOT/lib/commands/env.sh"; cmd_env init ); _dashboard_pause ;;
+    "Env + secrets"*) ( source "$MUSTER_ROOT/lib/commands/env.sh"; cmd_env check ); _dashboard_pause ;;
+    "Fleet Cloud"*) ( source "$MUSTER_ROOT/lib/commands/cloud.sh"; cmd_cloud connect ); _dashboard_pause ;;
+    "Shell completion"*)
+      ( source "$MUSTER_ROOT/lib/commands/completion.sh"; _completion_usage )
+      _dashboard_pause
+      ;;
+  esac
+}
+
 cmd_dashboard() {
   # Disable strict unset checking in the TUI — many variables are conditionally set
   # and set -u causes silent exits that are hard to debug
@@ -838,7 +963,7 @@ cmd_dashboard() {
       local _ns_text="$NEXT_STEP_TEXT" _ns_max=$(( TERM_COLS - 10 ))
       (( _ns_max < 10 )) && _ns_max=10
       (( ${#_ns_text} > _ns_max )) && _ns_text="${_ns_text:0:$(( _ns_max - 3 ))}..."
-      printf '  %b→ Next:%b %s\n\n' "$_ns_color" "${RESET}" "$_ns_text"
+      printf '  %b→ Next:%b %s\n' "$_ns_color" "${RESET}" "$_ns_text"
     fi
     local services
     services=$(config_services)
@@ -866,13 +991,29 @@ cmd_dashboard() {
     actions[${#actions[@]}]="Status"
     [[ "$has_logs" == "true" ]] && actions[${#actions[@]}]="Logs"
     [[ "$has_rollback" == "true" ]] && actions[${#actions[@]}]="Rollback"
-    actions[${#actions[@]}]="Cleanup"
-
     local _doctor_label="Doctor"
     if (( _bc_issue_count > 0 )); then
       _doctor_label="Doctor !"
     fi
     actions[${#actions[@]}]="$_doctor_label"
+
+    # Rollouts: a progressive strategy is configured or a rollout is live
+    local _has_ro=false _rf
+    for _rf in "${project_dir}/.muster/logs/.rollouts"/*.json; do
+      [[ -f "$_rf" ]] && { _has_ro=true; break; }
+    done
+    if [[ "$_has_ro" == "false" ]] && has_cmd jq \
+      && jq -e '[.services[]? | (.strategy // "rolling") | if type == "string" then . else (.type // "rolling") end] | any(. != "rolling")' "$CONFIG_FILE" >/dev/null 2>&1; then
+      _has_ro=true
+    fi
+    [[ "$_has_ro" == "true" ]] && actions[${#actions[@]}]="Rollouts"
+
+    # Config, secrets and flags (muster env)
+    [[ -d "${project_dir}/.muster/env" ]] && actions[${#actions[@]}]="Env & flags"
+
+    # Muster Assistant (Fleet Cloud login, not turned off)
+    declare -F _assistant_available >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/assistant.sh"
+    _assistant_available 2>/dev/null && actions[${#actions[@]}]="Ask the assistant"
 
     # Add Fleet action if remotes.json or fleet dirs exist
     if [[ -f "${project_dir}/remotes.json" ]] || fleet_cfg_has_any 2>/dev/null; then
@@ -932,11 +1073,23 @@ cmd_dashboard() {
         _registry_stale="false"
       fi
     fi
-    if [[ "$_registry_stale" == "true" ]]; then
-      curl -fsSL "https://raw.githubusercontent.com/Muster-dev/muster-skills/main/registry.json" \
-        -o "$_registry_cache" 2>/dev/null \
-        || curl -fsSL "https://raw.githubusercontent.com/ImJustRicky/muster-skills/main/registry.json" \
-        -o "$_registry_cache" 2>/dev/null || true
+    # Refresh in the background (never blocks the menu; next refresh uses it)
+    if [[ "$_registry_stale" == "true" && -z "${_DASH_REGISTRY_PID:-}" ]] && has_cmd curl; then
+      (
+        curl -fsSL --max-time 5 "https://raw.githubusercontent.com/Muster-dev/muster-skills/main/registry.json" \
+          -o "${_registry_cache}.tmp" 2>/dev/null \
+          || curl -fsSL --max-time 5 "https://raw.githubusercontent.com/ImJustRicky/muster-skills/main/registry.json" \
+          -o "${_registry_cache}.tmp" 2>/dev/null
+        if [[ -s "${_registry_cache}.tmp" ]]; then
+          mv "${_registry_cache}.tmp" "$_registry_cache"
+        else
+          rm -f "${_registry_cache}.tmp"
+          touch "$_registry_cache" 2>/dev/null   # don't retry every refresh while offline
+        fi
+      ) >/dev/null 2>&1 &
+      _DASH_REGISTRY_PID=$!
+    elif [[ -n "${_DASH_REGISTRY_PID:-}" ]] && ! kill -0 "$_DASH_REGISTRY_PID" 2>/dev/null; then
+      _DASH_REGISTRY_PID=""
     fi
 
     # Track skill names to skip global duplicates
@@ -1006,15 +1159,15 @@ cmd_dashboard() {
     [[ -n "$_project_skills_dir" ]] && _dashboard_add_skills_from "$_project_skills_dir"
     _dashboard_add_skills_from "$_global_skills_dir"
 
-    actions[${#actions[@]}]="Skill Marketplace"
-
-    actions[${#actions[@]}]="Home"
+    # Less frequent actions live one level down so the menu fits 24 rows
+    actions[${#actions[@]}]="More…"
     if [[ "$MUSTER_UPDATE_AVAILABLE" == "true" ]]; then
       actions[${#actions[@]}]="Update muster"
     fi
     actions[${#actions[@]}]="Quit"
 
-    _dashboard_rule
+    # The Next line already separates the panel from the menu
+    [[ -z "$NEXT_STEP_TEXT" ]] && _dashboard_rule
 
     # Put the suggested next step first so Enter runs it
     if [[ -n "$NEXT_STEP_ACTION" ]]; then
@@ -1040,6 +1193,11 @@ cmd_dashboard() {
     # Any real action may change what the next step is
     [[ "$MENU_RESULT" != "__timeout__" ]] && _ns_at=0
 
+    if [[ "$MENU_RESULT" == "More…" ]]; then
+      menu_select "More" "History" "Cleanup" "Integrations" "Skill Marketplace" "Home" "Back"
+      [[ "$MENU_RESULT" == "Back" || "$MENU_RESULT" == "__back__" ]] && continue
+    fi
+
     case "$MENU_RESULT" in
       "__timeout__")
         continue
@@ -1062,7 +1220,7 @@ cmd_dashboard() {
       "Rollout: promote or abort")
         local _ro_svc="$NEXT_STEP_SERVICE"
         if [[ -n "$_ro_svc" ]]; then
-          menu_select "${_ro_svc}: ${NEXT_STEP_TEXT%% — *}" "Promote (muster promote ${_ro_svc})" "Promote to 100% (muster promote ${_ro_svc} --full)" "Abort (muster abort ${_ro_svc})" "Back"
+          menu_select "${NEXT_STEP_TEXT%% — *}" "Promote (muster promote ${_ro_svc})" "Promote to 100% (muster promote ${_ro_svc} --full)" "Abort (muster abort ${_ro_svc})" "Back"
           # Subshells: promote/abort install their own traps and locks
           case "$MENU_RESULT" in
             "Promote (muster promote"*) ( source "$MUSTER_ROOT/lib/commands/rollout.sh"; cmd_promote "$_ro_svc" ) ;;
@@ -1180,6 +1338,23 @@ cmd_dashboard() {
         source "$MUSTER_ROOT/lib/commands/doctor.sh"
         cmd_doctor
         _dashboard_pause
+        ;;
+      History)
+        source "$MUSTER_ROOT/lib/commands/history.sh"
+        cmd_history
+        _dashboard_pause
+        ;;
+      Rollouts)
+        _dashboard_rollouts_menu
+        ;;
+      "Env & flags")
+        _dashboard_env_menu
+        ;;
+      "Ask the assistant")
+        _dashboard_ask_menu
+        ;;
+      Integrations)
+        _dashboard_integrations_menu
         ;;
       Fleet)
         source "$MUSTER_ROOT/lib/commands/fleet.sh"
