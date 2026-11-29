@@ -143,6 +143,9 @@ remote_exec_stdout() {
     _script="${_script}$(printf 'cd %q || exit 1' "$_REMOTE_PROJECT_DIR")
 "
   fi
+  # Hooks can rely on MUSTER_PROJECT_DIR: the remote project_dir (or the
+  # login directory when none is set)
+  _script="${_script}"$'export MUSTER_PROJECT_DIR="$PWD"\n'
   _script="${_script}$(cat "$hook_file")"
 
   if [[ "$_REMOTE_AUTH_METHOD" == "password" ]]; then

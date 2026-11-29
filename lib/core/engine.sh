@@ -191,7 +191,7 @@ _engine_run_script() {
       while IFS='=' read -r _k _v; do
         [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && export "$_k=$_v"
       done <<< "$env_lines"
-      cd "$(dirname "$CONFIG_FILE")" && bash "$script"
+      cd "$(dirname "$CONFIG_FILE")" && export MUSTER_PROJECT_DIR="$PWD" && bash "$script"
     )
   fi
 }

@@ -107,11 +107,13 @@ _test_not_contains "k8s_env omits deploy_timeout when unset" "MUSTER_DEPLOY_TIME
 
 _k8s_none=$(k8s_env_for_service "my-svc")
 _test_not_contains "k8s_env has no k8s vars when no k8s config" "MUSTER_K8S" "$_k8s_none"
-_test_eq "MUSTER_START_CMD is always set (empty when unset)" "MUSTER_START_CMD=" "$_k8s_none"
+_test_eq "MUSTER_START_CMD/MUSTER_DEPLOY_CMD always set (empty when unset)" "MUSTER_START_CMD=
+MUSTER_DEPLOY_CMD=" "$_k8s_none"
 _cfg_tmp="${CONFIG_FILE}.bak"
 cp "$CONFIG_FILE" "$_cfg_tmp"
-jq '.services["my-svc"].start = "python3 app.py --port 8000"' "$_cfg_tmp" > "$CONFIG_FILE"
+jq '.services["my-svc"].start = "python3 app.py --port 8000" | .services["my-svc"].deploy_cmd = "./k8s-deploy.sh api --env=prod"' "$_cfg_tmp" > "$CONFIG_FILE"
 _test_contains "k8s_env exports start as MUSTER_START_CMD" "MUSTER_START_CMD=python3 app.py --port 8000" "$(k8s_env_for_service "my-svc")"
+_test_contains "k8s_env exports deploy_cmd as MUSTER_DEPLOY_CMD" "MUSTER_DEPLOY_CMD=./k8s-deploy.sh api --env=prod" "$(k8s_env_for_service "my-svc")"
 mv "$_cfg_tmp" "$CONFIG_FILE"
 
 echo ""

@@ -183,6 +183,25 @@ _setup_scan_preview() {
     i=$(( i + 1 ))
   done
 
+  # Existing deploy scripts: suggestions only (setup never wires them on
+  # its own; muster setup --deploy-cmd svc="…" does)
+  local scripts_json="" human_scripts=() _app_first="" _app_n=0 _ds_cmd _ds_hint
+  for svc in ${ordered[@]+"${ordered[@]}"}; do
+    _is_infra_service "$svc" && continue
+    [[ -z "$_app_first" ]] && _app_first=$(_svc_to_key "$svc")
+    _app_n=$(( _app_n + 1 ))
+  done
+  i=0
+  while (( i < ${#_SCAN_DEPLOY_SCRIPTS[@]} )); do
+    entry="${_SCAN_DEPLOY_SCRIPTS[$i]}"
+    i=$(( i + 1 ))
+    _ds_cmd=$(_setup_deploy_cmd_suggest "${entry%%|*}" "${_app_first:-app}" "$_app_n")
+    _ds_hint="muster setup --deploy-cmd ${_app_first:-app}=\"${_ds_cmd}\""
+    [[ -n "$scripts_json" ]] && scripts_json="${scripts_json},"
+    scripts_json="${scripts_json}{\"file\":$(_json_str "${entry#*|}"),\"command\":$(_json_str "${entry%%|*}"),\"suggestion\":$(_json_str "$_ds_hint")}"
+    human_scripts[${#human_scripts[@]}]="${entry#*|}|${_ds_hint}"
+  done
+
   local warn_json=""
   for _w in ${warnings[@]+"${warnings[@]}"}; do
     [[ -n "$warn_json" ]] && warn_json="${warn_json},"
@@ -190,10 +209,10 @@ _setup_scan_preview() {
   done
 
   if [[ "$json" == "true" ]]; then
-    printf '{"dry_run":true,"project":%s,"root":%s,"stack":%s,"detected_stack":%s,"namespace":%s,"cluster_scanned":%s,"found":[%s],"services":[%s],"deploy_order":[%s],"warnings":[%s]}\n' \
+    printf '{"dry_run":true,"project":%s,"root":%s,"stack":%s,"detected_stack":%s,"namespace":%s,"cluster_scanned":%s,"found":[%s],"services":[%s],"deploy_order":[%s],"deploy_scripts":[%s],"warnings":[%s]}\n' \
       "$(_json_str "$project_name")" "$(_json_str "$project_path")" "$(_json_str "$stack")" \
       "$(_json_str_or_null "$_SCAN_STACK")" "$(_json_str_or_null "$ns")" "$cluster_scanned" \
-      "$found_json" "$svc_json" "$order_json" "$warn_json"
+      "$found_json" "$svc_json" "$order_json" "$scripts_json" "$warn_json"
     return 0
   fi
 
@@ -210,6 +229,9 @@ _setup_scan_preview() {
       "$( [[ "$sk" == "true" ]] && printf ' (skip_deploy)')"
   done
   echo ""
+  for e in ${human_scripts[@]+"${human_scripts[@]}"}; do
+    info "Found deploy script ${e%%|*} — to deploy with it: ${e#*|}"
+  done
   for _w in ${warnings[@]+"${warnings[@]}"}; do
     warn "$_w"
   done

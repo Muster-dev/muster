@@ -175,6 +175,16 @@ It is exported to every hook as `MUSTER_START_CMD`, so `deploy.sh` and
 generated hooks is only a fallback for older configs and for running a hook by
 hand.
 
+## Deploy command
+
+To deploy a service with a script the project already has, use
+`muster setup --deploy-cmd api="./k8s-deploy.sh api"` (repeatable; on an
+existing project it updates that service in place). It is stored as
+`"deploy_cmd"` in `muster.json`, exported to every hook as `MUSTER_DEPLOY_CMD`
+(empty when unset), and the generated `deploy.sh` runs it from the project
+root; health, rollback and logs keep the stack's hooks. See
+[hooks.md](hooks.md#wrapping-an-existing-deploy-script).
+
 ## Health Checks
 
 After a successful deploy, muster runs the service's `health.sh` hook (if health is enabled and the hook exists). If the health check fails, an interactive menu offers:

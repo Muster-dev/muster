@@ -16,6 +16,7 @@ _SCAN_PORTS=()       # "service|port" entries from Dockerfile EXPOSE / compose p
 _SCAN_SECRETS=()     # secret variable names from .env files (names only, never values)
 _SCAN_GIT_REMOTE=""  # git remote URL (origin)
 _SCAN_GIT_BRANCH=""  # current git branch
+_SCAN_DEPLOY_SCRIPTS=()  # "command|file" entries: existing deploy scripts (setup --deploy-cmd)
 
 # Subdirectories to check in addition to project root
 _SCAN_SUBDIRS="docker deploy infra .github"
@@ -118,6 +119,7 @@ scan_project() {
   _SCAN_GIT_REMOTE=""
   _SCAN_GIT_BRANCH=""
   _SCAN_EXTRA_COMPOSE=()
+  _SCAN_DEPLOY_SCRIPTS=()
 
   local has_k8s=false has_compose=false has_docker=false has_systemd=false
 
@@ -398,6 +400,49 @@ scan_project() {
       done
     fi
   fi
+
+  _scan_detect_deploy_scripts "$dir"
+}
+
+# Existing deploy scripts the project already has, as commands setup can
+# wrap (muster setup --deploy-cmd svc="…"): deploy.sh, *-deploy.sh,
+# *_deploy.sh, deploy/*.sh, scripts/deploy.sh, scripts/*-deploy.sh, a Makefile
+# "deploy:" target and a justfile "deploy" recipe. Never wired automatically.
+# Populates _SCAN_DEPLOY_SCRIPTS with "command|file".
+# Usage: _scan_detect_deploy_scripts "/path/to/project"
+_scan_detect_deploy_scripts() {
+  local dir="$1" f rel
+  _SCAN_DEPLOY_SCRIPTS=()
+  for f in "${dir}"/deploy.sh "${dir}"/*-deploy.sh "${dir}"/*_deploy.sh \
+           "${dir}"/deploy/*.sh "${dir}"/scripts/deploy.sh "${dir}"/scripts/*-deploy.sh; do
+    [[ -f "$f" ]] || continue
+    rel="${f#"${dir}"/}"
+    _scan_is_excluded "$dir" "$rel" && continue
+    _scan_add_deploy_script "./${rel}" "$rel"
+  done
+  for f in Makefile makefile GNUmakefile; do
+    if [[ -f "${dir}/${f}" ]] && grep -qE '^deploy[[:space:]]*:([^=]|$)' "${dir}/${f}" 2>/dev/null; then
+      _scan_add_deploy_script "make deploy" "$f"
+      break
+    fi
+  done
+  for f in justfile Justfile .justfile; do
+    # A recipe ("deploy:", "deploy env='prod': build"), not "deploy := …"
+    if [[ -f "${dir}/${f}" ]] && awk '/^@?deploy([ \t]|:)/ && !/^@?deploy[ \t]*:=/ {f=1} END {exit !f}' \
+         "${dir}/${f}" 2>/dev/null; then
+      _scan_add_deploy_script "just deploy" "$f"
+      break
+    fi
+  done
+  return 0
+}
+
+_scan_add_deploy_script() {
+  local e
+  for e in ${_SCAN_DEPLOY_SCRIPTS[@]+"${_SCAN_DEPLOY_SCRIPTS[@]}"}; do
+    [[ "${e#*|}" == "$2" ]] && return 0
+  done
+  _SCAN_DEPLOY_SCRIPTS[${#_SCAN_DEPLOY_SCRIPTS[@]}]="${1}|${2}"
 }
 
 # Add a service name if not already in _SCAN_SERVICES
