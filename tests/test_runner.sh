@@ -16,6 +16,13 @@ export MUSTER_GITHUB_ANNOTATIONS=off
 
 failures=0
 ran=0
+# MUSTER_TEST_SHARD=i/n runs every n-th file starting at i (0-based), so CI
+# can split the suite across parallel jobs (the macOS runners are slow).
+shard_i=0 shard_n=1
+if [[ "${MUSTER_TEST_SHARD:-}" =~ ^([0-9]+)/([1-9][0-9]*)$ ]]; then
+  shard_i=${BASH_REMATCH[1]} shard_n=${BASH_REMATCH[2]}
+fi
+idx=0
 
 for f in "$SCRIPT_DIR"/test_*.sh "$SCRIPT_DIR"/test-*.sh; do
   [[ -f "$f" ]] || continue
@@ -23,6 +30,8 @@ for f in "$SCRIPT_DIR"/test_*.sh "$SCRIPT_DIR"/test-*.sh; do
   # Skip helpers and this runner
   [[ "$name" == "test_helpers.sh" ]] && continue
   [[ "$name" == "test_runner.sh" ]] && continue
+  idx=$(( idx + 1 ))
+  (( (idx - 1) % shard_n == shard_i )) || continue
 
   echo ""
   echo "=== ${name} ==="
