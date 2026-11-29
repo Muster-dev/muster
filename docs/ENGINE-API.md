@@ -522,8 +522,17 @@ followed by a normal `deploy --json` stream for that service.
 
 - `--tail N`: last N lines, then `end`. Uses the stack's log command:
   `source` `kubectl`, `docker compose`, `docker`, `file` (dev), otherwise
-  `hook` (the logs hook, stopped after 5s, `MUSTER_LOGS_TAIL` set) or
-  `deploy_log` (latest deploy log).
+  `hook` (the logs hook) or `deploy_log` (latest deploy log).
+  k8s services report `hook` when `.muster/hooks/<svc>/logs.sh` is
+  executable and isn't the unedited hook setup generated; `kubectl` only
+  without one. muster's own kubectl uses `k8s.kubeconfig` from muster.json
+  (else the inherited `KUBECONFIG`).
+- A logs hook runs with `MUSTER_LOGS_TAIL=N`, `MUSTER_LOGS_FOLLOW=0|1` and the
+  usual hook env (`MUSTER_K8S_*`, `KUBECONFIG`, `MUSTER_CRED_*`; over SSH for
+  remote services). Without `--follow` it is stopped after 5s (30s when the
+  hook reads `MUSTER_LOGS_TAIL`/`MUSTER_LOGS_FOLLOW`) and `end.exit_code` is
+  0; a hook that exits by itself reports its own exit code (non-zero exits 1
+  from `muster logs` too).
 - `--tail N --follow`: last N lines, then keeps streaming until killed.
 - `--json` alone: follows the usual source (logs hook / just recipe /
   latest deploy log) until killed.

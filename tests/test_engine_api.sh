@@ -200,6 +200,45 @@ _test_eq "docker stack uses docker logs --tail" "docker logs --tail 7 workerctr"
 out=$("$M" logs api --tail x 2>&1) && rc=0 || rc=$?
 _test_eq "bad --tail exits 1" "1" "$rc"
 
+# k8s service: your logs hook wins over muster's own kubectl (#17), and
+# k8s.kubeconfig reaches both the hook and muster's kubectl (#18)
+echo "  logs --tail on k8s (hook, kubeconfig)"
+cp muster.json "$TMP/muster.json.bak"
+cp .muster/hooks/api/logs.sh "$TMP/api-logs.bak"
+mkdir -p "$TMP/kbin"
+printf '#!/usr/bin/env bash\necho "kubectl $* KUBECONFIG=${KUBECONFIG:-unset}"\n' > "$TMP/kbin/kubectl"
+chmod +x "$TMP/kbin/kubectl"
+jq '.services.api.k8s = {"deployment":"api-dep","namespace":"ns1","kubeconfig":"~/kc/config"}' "$TMP/muster.json.bak" > muster.json
+printf '#!/usr/bin/env bash\necho "tail=$MUSTER_LOGS_TAIL follow=$MUSTER_LOGS_FOLLOW ns=$MUSTER_K8S_NAMESPACE kc=$KUBECONFIG"\n' > .muster/hooks/api/logs.sh
+out=$(PATH="$TMP/kbin:$PATH" "$M" logs api --tail 4 --json 2>/dev/null) && rc=0 || rc=$?
+_test "every line is JSON" _all_json "$out"
+_test_eq "k8s: logs hook is used" "hook" "$(printf '%s\n' "$out" | jq -r 'select(.event=="end") | .source')"
+_test_eq "k8s: hook gets tail/follow, k8s env and the kubeconfig" "tail=4 follow=0 ns=ns1 kc=${HOME}/kc/config" \
+  "$(printf '%s\n' "$out" | jq -r 'select(.event=="log") | .line')"
+out=$(PATH="$TMP/kbin:$PATH" "$M" logs api --tail 4 2>/dev/null)
+_test_eq "k8s: hook without --json prints raw lines" "tail=4 follow=0 ns=ns1 kc=${HOME}/kc/config" "$out"
+printf '#!/usr/bin/env bash\necho "error: open /etc/rancher/k3s/k3s.yaml: permission denied"\nexit 1\n' > .muster/hooks/api/logs.sh
+out=$(PATH="$TMP/kbin:$PATH" "$M" logs api --tail 4 --json 2>/dev/null) && rc=0 || rc=$?
+_test_eq "k8s: a hook that fails fast reports its exit code" "1|1" "${rc}|$(printf '%s\n' "$out" | jq -r 'select(.event=="end") | .exit_code')"
+# The hook muster generated (unedited) runs the same kubectl: use it directly
+printf 'api/logs.sh %s\n' "$(cksum < .muster/hooks/api/logs.sh | awk '{print $1"-"$2}')" >> .muster/.template_hashes
+out=$(PATH="$TMP/kbin:$PATH" "$M" logs api --tail 3 --json 2>/dev/null)
+_test_eq "k8s: unedited generated hook → kubectl" "kubectl" "$(printf '%s\n' "$out" | jq -r 'select(.event=="end") | .source')"
+_test_eq "k8s: muster's kubectl gets k8s.kubeconfig" "kubectl logs deployment/api-dep -n ns1 --all-containers --tail=3 KUBECONFIG=${HOME}/kc/config" \
+  "$(printf '%s\n' "$out" | jq -r 'select(.event=="log") | .line')"
+sed -i.bak '/^api\/logs.sh /d' .muster/.template_hashes && rm -f .muster/.template_hashes.bak
+chmod -x .muster/hooks/api/logs.sh
+jq '.services.api.k8s = {"deployment":"api-dep","namespace":"ns1"}' "$TMP/muster.json.bak" > muster.json
+out=$(KUBECONFIG=/env/kc PATH="$TMP/kbin:$PATH" "$M" logs api --tail 2 --json 2>/dev/null)
+_test_eq "k8s: no hook → kubectl, inherited KUBECONFIG is the fallback" "kubectl|kubectl logs deployment/api-dep -n ns1 --all-containers --tail=2 KUBECONFIG=/env/kc" \
+  "$(printf '%s\n' "$out" | jq -r 'select(.event=="log") | "\(.source)|\(.line)"')"
+jq '.k8s = {"kubeconfig":"/top/kc"} | .services.api.k8s = {"deployment":"api-dep","namespace":"ns1"}' "$TMP/muster.json.bak" > muster.json
+out=$(KUBECONFIG=/env/kc PATH="$TMP/kbin:$PATH" "$M" logs api --tail 2 --json 2>/dev/null)
+_test_contains "k8s: top-level k8s.kubeconfig wins over the environment" "KUBECONFIG=/top/kc" "$(printf '%s\n' "$out" | jq -r 'select(.event=="log") | .line')"
+cp "$TMP/muster.json.bak" muster.json
+cp "$TMP/api-logs.bak" .muster/hooks/api/logs.sh
+chmod +x .muster/hooks/api/logs.sh
+
 # ── status --json ──
 echo "  status --json"
 out=$(MUSTER_TOKEN="$R" "$M" status --json 2>/dev/null)
