@@ -121,4 +121,19 @@ _test_contains "parallel rollback ran on m2" "deploy@host2|" "$_calls"
 _test_contains "parallel rollback ran on m3" "deploy@host3|" "$_calls"
 _test "parallel rollback finished faster than sequential (${_elapsed}s < 5s)" test "$_elapsed" -lt 5
 
+
+# ────────────────────────────────────────
+echo ""
+echo "  Fleet deploy — --parallel flag (CLI strategy override)"
+# ────────────────────────────────────────
+
+: > "$FAKE_SSH_LOG"
+_rc=0
+_out=$(cd "$PROJ" && set -u && _fleet_cmd_deploy --parallel 2>&1) || _rc=$?
+_calls=$(cat "$FAKE_SSH_LOG")
+_test_not_contains "deploy --parallel has no unbound variable" "unbound variable" "$_out"
+_test_eq "deploy --parallel exits 0" "0" "$_rc"
+_test_contains "deploy --parallel ran on m1" "deploy@host1|" "$_calls"
+_test_contains "deploy --parallel ran on m3" "deploy@host3|" "$_calls"
+
 _test_summary

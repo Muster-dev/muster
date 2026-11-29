@@ -135,10 +135,9 @@ _fleet_cmd_deploy() {
   _load_env_file
 
   # Read deploy_strategy from config if no CLI override
+  local _cfg_strategy="$_strategy_override" _first_fleet=""
   if [[ -z "$_strategy_override" ]]; then
-    local _cfg_strategy=""
     if fleet_cfg_has_any 2>/dev/null; then
-      local _first_fleet
       _first_fleet=$(fleets_list | head -1)
       if [[ -n "$_first_fleet" ]]; then
         fleet_cfg_load "$_first_fleet"
