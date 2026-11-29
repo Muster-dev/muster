@@ -137,6 +137,17 @@ _test_eq "empty project --scan exits 1" "1" "$RC"
 _test_contains "empty project is explained" "Nothing to deploy was detected" "$OUT"
 _test_contains "empty project offers templates" "muster setup --stack bare --services app" "$OUT"
 
+# Plain Python app (no framework): detected, not "Nothing to deploy"
+P="$TEST_TMP/pyapp"
+mkdir -p "$P"
+echo 'requests' > "$P/requirements.txt"
+printf 'PORT = 8000\n' > "$P/app.py"
+_run "$P" setup --scan
+_test_eq "plain Python app --scan exits 0" "0" "$RC"
+_test_not_contains "plain Python app is deployable" "Nothing to deploy" "$OUT"
+_test "plain Python app gets dev hooks" test -f "$P/.muster/hooks/pyapp/deploy.sh"
+_test "dev deploy hook runs python3 app.py" grep -q "python3 app.py" "$P/.muster/hooks/pyapp/deploy.sh"
+
 _run "$E" setup --updat
 _test_contains "setup flag typo suggests the flag" "Did you mean: --update?" "$OUT"
 

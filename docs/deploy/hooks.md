@@ -127,9 +127,14 @@ The `dev` stack uses two template variants:
 - **Infra services** -- `docker compose` for databases, caches, etc.
 
 The scanner auto-detects dev commands from project files:
-- `package.json` -- `npm run dev`, `npm start`
-- `go.mod` -- `go run .`
-- `requirements.txt` -- Django/FastAPI/Flask dev servers
+- `package.json` -- `npm run dev`, `npm start`, or `node server.js` (also a plain `server.js`/`index.js` with no package.json)
+- `go.mod` / `main.go` -- `go run .`
+- `requirements.txt` / `pyproject.toml` -- Django/FastAPI/Flask dev servers, or `python3 app.py` (`main.py`, `server.py`) for a plain app
+
+A project with no Dockerfile, compose file, k8s manifests or systemd unit but
+one of these files is set up on the `dev` stack. The port comes from the
+framework default or the source (`PORT || 3000`, `listen(3000)`,
+`getenv("PORT", 8000)`, …); when it is known, a TCP health check is enabled.
 
 ## Hook Security
 

@@ -255,6 +255,51 @@ _scan_detect_dev_cmds "$_p_py"
 _test "detects Python dev cmd" test "${#_SCAN_DEV_CMDS[@]}" -gt 0
 _test_contains "Python dev cmd uses manage.py" "manage.py" "${_SCAN_DEV_CMDS[0]:-}"
 
+# Plain apps (no framework, no containers) → dev stack with a start command
+_p_plainpy="${TMPDIR}/plainpy"
+mkdir -p "$_p_plainpy"
+echo 'requests' > "${_p_plainpy}/requirements.txt"
+printf 'import os\nPORT = int(os.environ.get("PORT", 8000))\n' > "${_p_plainpy}/app.py"
+scan_project "$_p_plainpy" 2>/dev/null
+_test_eq "plain Python app → dev stack" "dev" "$_SCAN_STACK"
+_test_eq "plain Python app is a service" "plainpy" "${_SCAN_SERVICES[*]}"
+_test_eq "plain Python start command" "python3 app.py" "$(scan_get_dev_cmd plainpy)"
+_test_eq "plain Python port from source" "8000" "$(scan_get_dev_port plainpy)"
+
+_p_plainpy2="${TMPDIR}/plainpy2"
+mkdir -p "$_p_plainpy2"
+echo '[project]' > "${_p_plainpy2}/pyproject.toml"
+echo 'print("worker")' > "${_p_plainpy2}/main.py"
+_scan_detect_dev_cmds "$_p_plainpy2"
+_test_eq "pyproject + main.py → python3 main.py, no port" "plainpy2|python3 main.py|" "${_SCAN_DEV_CMDS[0]:-}"
+
+_p_plainnode="${TMPDIR}/plainnode"
+mkdir -p "$_p_plainnode"
+echo '{"name":"x","scripts":{"start":"node server.js"}}' > "${_p_plainnode}/package.json"
+echo 'require("http").createServer().listen(process.env.PORT || 4000)' > "${_p_plainnode}/server.js"
+scan_project "$_p_plainnode" 2>/dev/null
+_test_eq "plain Node app → dev stack" "dev" "$_SCAN_STACK"
+_test_eq "plain Node start command" "npm start" "$(scan_get_dev_cmd plainnode)"
+_test_eq "plain Node port from listen()" "4000" "$(scan_get_dev_port plainnode)"
+
+_p_nopkg="${TMPDIR}/nopkg"
+mkdir -p "$_p_nopkg"
+echo 'const http = require("http"); http.createServer().listen(3001)' > "${_p_nopkg}/index.js"
+_scan_detect_dev_cmds "$_p_nopkg"
+_test_eq "index.js without package.json → node index.js" "nopkg|node index.js|3001" "${_SCAN_DEV_CMDS[0]:-}"
+
+_p_plaingo="${TMPDIR}/plaingo"
+mkdir -p "$_p_plaingo"
+printf 'package main\nfunc main() { http.ListenAndServe(":9090", nil) }\n' > "${_p_plaingo}/main.go"
+scan_project "$_p_plaingo" 2>/dev/null
+_test_eq "plain main.go → dev stack" "dev" "$_SCAN_STACK"
+_test_eq "plain Go start command + port" "plaingo|go run .|9090" "${_SCAN_DEV_CMDS[0]:-}"
+
+_p_empty="${TMPDIR}/emptyproj"
+mkdir -p "$_p_empty"
+scan_project "$_p_empty" 2>/dev/null
+_test_eq "empty project has no stack" "" "$_SCAN_STACK"
+
 _p_cmp="${TMPDIR}/stack-compose"
 mkdir -p "$_p_cmp"
 echo 'version: "3"' > "${_p_cmp}/docker-compose.yml"

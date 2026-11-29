@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- `muster setup --scan` detects plain apps with no framework or containers (`python3 app.py`/`main.py`/`server.py` with requirements.txt or pyproject.toml, `npm start` / `node server.js`, `go run .` for a lone main.go) as a `dev` service with the port read from the source, instead of "Nothing to deploy". Node projects with only a `start` script now get `npm start` (the `dev`-script check always matched before), and Django uses `python3`.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added
