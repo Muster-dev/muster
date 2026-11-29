@@ -381,6 +381,23 @@ _test_contains "top-level help lists rollout" "rollout" "$("$M" --help)"
 out=$("$M" promote nope 2>&1) && rc=0 || rc=$?
 _test_contains "unknown service rejected" "Unknown service" "$out"
 
+
+# ─────────────────────────────────────────────
+echo "  Paused-canary menu"
+_menu_opts() {
+  MUSTER_ROOT="$MUSTER_ROOT" bash -c '
+    source "$MUSTER_ROOT/lib/core/rollout_k8s.sh" 2>/dev/null
+    menu_select() { shift; printf "%s\n" "$@"; MENU_RESULT="$1"; }
+    _RO_INTERACTIVE=true _RO_TYPE=canary _RO_STATE="{\"stable_version\":\"v1\"}"
+    _ro_menu "$1"; echo "rc=$?"' _ "$1"
+}
+out=$(_menu_opts "Promote to 100%")
+_test_eq "next step 100%: Promote to 100% offered once" "1" "$(printf '%s\n' "$out" | grep -c '^Promote to 100%$')"
+_test_contains "next step 100%: picking it promotes" "rc=0" "$out"
+out=$(_menu_opts "Promote to 50%")
+_test_contains "earlier step: next step offered" "Promote to 50%" "$out"
+_test_contains "earlier step: Promote to 100% still offered" "Promote to 100%" "$out"
+
 echo ""
 printf '  %d/%d tests passed\n' "$PASS" "$TOTAL"
 [[ "$FAIL" -eq 0 ]]
