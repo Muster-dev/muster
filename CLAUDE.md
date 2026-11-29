@@ -311,7 +311,7 @@ Per-service `"strategy"` in muster.json (`rolling` default, `blue-green`, `canar
 
 ## Dev Stack
 
-Stack type `dev` for local development. App services use PID-managed background processes (`.muster/pids/`), infra services use docker compose. Templates in `templates/hooks/dev/` and `dev/infra/`. Scanner detects dev commands from project files (package.json → npm, go.mod → go run, requirements.txt → Django/FastAPI/Flask, etc.) via `_scan_detect_dev_cmds()` in `lib/core/scanner.sh`. `muster dev` (`lib/commands/dev.sh`) deploys all services then enters a health-watch loop (5s interval), with Ctrl+C triggering cleanup of all services.
+Stack type `dev` for local development. App services use PID-managed background processes (`.muster/pids/`), infra services use docker compose. Templates in `templates/hooks/dev/` and `dev/infra/`. Scanner detects dev commands from project files (package.json → npm, go.mod → go run, requirements.txt → Django/FastAPI/Flask, etc.) via `_scan_detect_dev_cmds()` in `lib/core/scanner.sh`. Dev app hooks record good deploys (clean git tree) in `.muster/pids/<svc>.deployed`; a deploy whose process dies restarts the last good commit from a `git archive` snapshot (`.muster/pids/<svc>.prev`) and fails, and rollback restores that commit's files (`git restore`, branch unchanged, refuses a dirty tree; docs/deploy/hooks.md). `muster dev` (`lib/commands/dev.sh`) deploys all services then enters a health-watch loop (5s interval), with Ctrl+C triggering cleanup of all services.
 
 ## Fleet
 

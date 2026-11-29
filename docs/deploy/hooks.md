@@ -141,6 +141,25 @@ The scanner auto-detects dev commands from project files:
 - `go.mod` / `main.go` -- `go run .`
 - `requirements.txt` / `pyproject.toml` -- Django/FastAPI/Flask dev servers, or `python3 app.py` (`main.py`, `server.py`) for a plain app
 
+**Failed deploys and rollback (app services).** Each deploy from a git repo
+with no uncommitted changes in tracked files records its commit in
+`.muster/pids/<service>.deployed`.
+
+- If the new process dies within `MUSTER_DEV_START_WAIT` seconds (default 2)
+  while the old one was running, `deploy.sh` restarts the last recorded commit
+  from a snapshot (`git archive` into `.muster/pids/<service>.prev`, with
+  `node_modules`, `.venv`, `venv`, `vendor` and `.env` linked in) so the app
+  keeps serving; your files are not touched and the deploy still fails.
+  Without a recorded commit it restarts the previous command in place.
+- `rollback.sh` restores the files of the newest recorded commit that isn't
+  `HEAD` (`git restore`, or `git checkout <commit> -- .` on older git), leaving
+  `muster.json`, `.muster/` and `.gitignore` alone, then restarts. Your branch
+  doesn't move: the rollback shows up as uncommitted changes to commit or undo
+  (`git checkout HEAD -- .`). It refuses when tracked files have uncommitted
+  changes. Without git or a recorded commit it restarts the current code.
+  In a repo with several dev services, the restore covers the whole project
+  directory.
+
 A project with no Dockerfile, compose file, k8s manifests or systemd unit but
 one of these files is set up on the `dev` stack. The port comes from the
 framework default or the source (`PORT || 3000`, `listen(3000)`,

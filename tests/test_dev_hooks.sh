@@ -147,4 +147,62 @@ _hook "$N" deploy
 _hook "$N" health
 _test_eq "dev health without a port: process alive → healthy" "0" "$RC"
 
+# ────────────────────────────────────────
+echo ""
+echo "  Dev — failed deploy keeps the old version serving, rollback restores files"
+# ────────────────────────────────────────
+
+export MUSTER_DEV_START_WAIT=1
+R="$TEST_TMP/gitdev"
+mkdir -p "$R"
+PORT_R=$(_free_port)
+_gc() { git -C "$R" -c user.email=t@t -c user.name=t commit -qam "$1"; }
+cat > "$R/app.py" <<PY
+import http.server
+PORT = ${PORT_R}
+http.server.HTTPServer(("127.0.0.1", PORT), http.server.SimpleHTTPRequestHandler).serve_forever()
+PY
+echo 'requests' > "$R/requirements.txt"
+echo v1 > "$R/version.txt"
+git -C "$R" init -q
+git -C "$R" add app.py requirements.txt version.txt
+_gc v1
+(cd "$R" && "$MUSTER_BIN" setup --scan </dev/null >/dev/null 2>&1)
+_get() { curl -s --max-time 3 "http://127.0.0.1:${PORT_R}/version.txt" 2>/dev/null || true; }
+_mus() { RC=0; OUT=$(cd "$R" && "$MUSTER_BIN" "$@" </dev/null 2>&1) || RC=$?; }
+
+_mus deploy gitdev
+_test_eq "v1 deploys" "0" "$RC"
+_test_eq "v1 serving" "v1" "$(_get)"
+echo v2 > "$R/version.txt"; _gc v2
+_B=$(git -C "$R" rev-parse HEAD)
+_mus deploy gitdev
+_test_eq "v2 deploys" "0" "$RC"
+_test_eq "v2 serving" "v2" "$(_get)"
+_test_eq "successful deploys recorded" "2" "$(wc -l < "$R/.muster/pids/gitdev.deployed" | tr -d ' ')"
+
+echo 'this is not python(' > "$R/app.py"; echo v3 > "$R/version.txt"; _gc broken
+_mus deploy gitdev
+_test_eq "broken deploy fails" "1" "$RC"
+_test_contains "deploy says the last good version is back" "serving ${_B:0:7} again" "$OUT"
+_test_eq "old version keeps serving after the failed deploy" "v2" "$(_get)"
+_test_contains "working tree untouched by the fallback" "not python" "$(cat "$R/app.py")"
+_test_contains "broken deploy not recorded" "$_B" "$(tail -1 "$R/.muster/pids/gitdev.deployed")"
+
+echo 'dirty' >> "$R/requirements.txt"
+_mus rollback gitdev
+_test_eq "rollback refuses with uncommitted changes" "1" "$RC"
+_test_contains "rollback explains the dirty tree" "uncommitted changes" "$OUT"
+git -C "$R" checkout -q -- requirements.txt
+
+_mus rollback gitdev
+_test_eq "rollback restores the previous deployed commit" "0" "$RC"
+_test_eq "rolled-back files are the v2 ones" "v2" "$(cat "$R/version.txt")"
+_test_eq "branch unchanged (rollback is uncommitted changes)" "broken" "$(git -C "$R" log -1 --format=%s)"
+_test_eq "v2 serving from the project after rollback" "v2" "$(_get)"
+_test "snapshot removed after rollback" test ! -d "$R/.muster/pids/gitdev.prev"
+_mus status
+_test_contains "healthy after rollback" "1 healthy" "$OUT"
+(cd "$R" && bash .muster/hooks/gitdev/cleanup.sh >/dev/null 2>&1) || true
+
 _test_summary
