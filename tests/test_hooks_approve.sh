@@ -158,6 +158,7 @@ _rc=0
 _out=$(cd "$PROJ2" && "$MUSTER_BIN" hooks approve --yes </dev/null 2>&1) || _rc=$?
 _test_eq "hooks approve --yes refuses a dangerous hook" "1" "$_rc"
 _test_contains "hooks approve explains the refusal" "dangerous commands found" "$_out"
+_test_eq "the curl | bash line is reported once" "1" "$(printf '%s\n' "$_out" | grep -c 'Line 2:')"
 
 _rc=0
 _out=$(cd "$PROJ2" && "$MUSTER_BIN" deploy --yes api </dev/null 2>&1) || _rc=$?

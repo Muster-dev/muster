@@ -629,6 +629,8 @@ _hook_scan_dangerous() {
         printf '  %bLine %d:%b %s\n' "${RED}" "$line_num" "${RESET}" "$desc"
         printf '  %b%s%b\n' "${DIM}" "$line" "${RESET}"
         found=$(( found + 1 ))
+        # One report per line ("curl | bash" also matches the "| sh" pattern)
+        break
       fi
 
       pi=$(( pi + 1 ))
