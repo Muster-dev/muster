@@ -777,9 +777,13 @@ _env_integrity_check() {
 # Single entry point: verify integrity + scan for danger
 # Args: hook_path project_dir [silent]
 # Returns: 0=safe, 1=blocked
+# Sets _HOOK_SEC_REASON when it fails: path, signature, hook (the hook file
+# changed), config (muster.json / deploy.json changed) or dangerous.
+_HOOK_SEC_REASON=""
 _hook_security_check() {
   local hook_path="$1" project_dir="$2"
   local silent="${3:-}"
+  _HOOK_SEC_REASON=""
 
   # Check global setting
   local _security_enabled
@@ -790,6 +794,7 @@ _hook_security_check() {
 
   # 0. Path traversal check — hook must resolve inside .muster/hooks/
   if ! _hook_validate_path "$hook_path" "$project_dir"; then
+    _HOOK_SEC_REASON="path"
     if [[ "$silent" != "silent" ]]; then
       err "Hook path traversal blocked: ${hook_path}"
       printf '  %bHook must be inside .muster/hooks/%b\n' "${DIM}" "${RESET}"
@@ -804,6 +809,7 @@ _hook_security_check() {
     _hook_manifest_verify_sig "$manifest_file"
     local sig_rc=$?
     if [[ "$sig_rc" == "1" ]]; then
+      _HOOK_SEC_REASON="signature"
       if [[ "$silent" != "silent" ]]; then
         err "Manifest signature invalid — manifest may have been tampered with"
         printf '  %bRun %bmuster hooks approve%b%b to re-sign%b\n' \
@@ -817,6 +823,7 @@ _hook_security_check() {
   _hook_manifest_verify "$hook_path" "$project_dir"
   local rc=$?
   if [[ "$rc" == "1" ]]; then
+    _HOOK_SEC_REASON="hook"
     local key="${hook_path#${project_dir}/.muster/hooks/}"
     if [[ "$silent" != "silent" ]]; then
       err "Hook tampered: ${key}"
@@ -830,6 +837,7 @@ _hook_security_check() {
   _config_integrity_check "$project_dir"
   local cfg_rc=$?
   if [[ "$cfg_rc" == "1" ]]; then
+    _HOOK_SEC_REASON="config"
     if [[ "$silent" != "silent" ]]; then
       err "Config file tampered — deploy.json or muster.json has been modified"
       printf '  %bRun %bmuster hooks approve%b%b to re-sign after intentional edits%b\n' \
@@ -840,6 +848,7 @@ _hook_security_check() {
 
   # 3. Dangerous command scan
   if ! _hook_scan_dangerous "$hook_path"; then
+    _HOOK_SEC_REASON="dangerous"
     if [[ "$silent" != "silent" ]]; then
       printf '  %bSet MUSTER_HOOK_UNSAFE=1 to bypass this check%b\n' "${DIM}" "${RESET}"
     fi

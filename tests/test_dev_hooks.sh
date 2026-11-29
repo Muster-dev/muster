@@ -227,4 +227,28 @@ OUT=$(cd "$R2" && "$MUSTER_BIN" rollback web </dev/null 2>&1) || RC=$?
 _test_eq "rollback (piped) succeeds" "0" "$RC"
 _test_eq "\"Rolling back web\" printed once" "1" "$(printf '%s\n' "$OUT" | grep -c 'Rolling back web')"
 
+# ────────────────────────────────────────
+echo ""
+echo "  Status — hooks waiting for approval are not \"unhealthy\""
+# ────────────────────────────────────────
+
+S="$TEST_TMP/appr"
+mkdir -p "$S"
+(cd "$S" && "$MUSTER_BIN" setup --stack dev --services web --cmd 'web=sleep 30' </dev/null >/dev/null 2>&1)
+jq '.services.web.deploy_timeout = 60' "$S/muster.json" > "$S/m.tmp" && mv "$S/m.tmp" "$S/muster.json"
+RC=0
+OUT=$(cd "$S" && "$MUSTER_BIN" status </dev/null 2>&1) || RC=$?
+_test_contains "edited muster.json → needs approval (muster.json changed)" "needs approval (muster.json changed)" "$OUT"
+_test_contains "summary counts it separately" "1 needs approval" "$OUT"
+_test_not_contains "not counted as unhealthy" "unhealthy" "$OUT"
+_test_contains "hint says to approve muster.json" "muster hooks approve   (muster.json changed" "$OUT"
+_test_not_contains "no muster logs hint with an empty service" "muster logs  --tail" "$OUT"
+
+(cd "$S" && "$MUSTER_BIN" hooks approve --yes </dev/null >/dev/null 2>&1)
+echo '# local tweak' >> "$S/.muster/hooks/web/health.sh"
+RC=0
+OUT=$(cd "$S" && "$MUSTER_BIN" status </dev/null 2>&1) || RC=$?
+_test_contains "edited health.sh → needs approval (hooks changed)" "needs approval (hooks changed)" "$OUT"
+_test_contains "hint names the service to approve" "muster hooks approve web" "$OUT"
+
 _test_summary

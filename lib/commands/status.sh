@@ -159,6 +159,7 @@ cmd_status() {
     [[ "$_st_n" =~ ^[0-9]+$ ]] && _st_w=$_st_n
   fi
   local _st_ok=0 _st_bad=0 _st_off=0 _st_bad_svc=""
+  local _st_appr=0 _st_appr_svc="" _st_appr_cfg=false
   # Args: icon colour name remote-tag label label-colour
   _status_line() {
     printf '  %b%s%b %s%*s  %b%s%b%b\n' "$2" "$1" "${RESET}" "$3" $(( _st_w - ${#3} )) "" "$6" "$5" "${RESET}" "$4"
@@ -193,14 +194,29 @@ cmd_status() {
     if [[ -f "$hook" ]]; then
       source "$MUSTER_ROOT/lib/core/hook_security.sh"
       if ! _hook_security_check "$hook" "$project_dir" "silent"; then
+        # Not a health result: it can't be checked until approved
+        local _blk_detail _blk_label
+        case "$_HOOK_SEC_REASON" in
+          config)
+            _blk_detail="muster.json changed since it was approved (muster hooks approve)"
+            _blk_label="needs approval (muster.json changed)"
+            _st_appr_cfg=true ;;
+          dangerous)
+            _blk_detail="health hook contains a dangerous command (muster hooks status)"
+            _blk_label="blocked (dangerous command in health.sh)" ;;
+          *)
+            _blk_detail="health hook blocked by security check (muster hooks status --json)"
+            _blk_label="needs approval (hooks changed)"
+            [[ -z "$_st_appr_svc" ]] && _st_appr_svc="$svc" ;;
+        esac
         if [[ "$_json_mode" == "true" ]]; then
           $_json_first || printf ','
           _json_first=false
-          printf '%s:{"name":%s,"status":"blocked","health_type":"","detail":"health hook blocked by security check (muster hooks status --json)"%s}' \
-            "$(_json_str "$svc")" "$(_json_str "$name")" "$(_status_json_extra "$svc" "$project_dir")"
+          printf '%s:{"name":%s,"status":"blocked","health_type":"","detail":%s%s}' \
+            "$(_json_str "$svc")" "$(_json_str "$name")" "$(_json_str "$_blk_detail")" "$(_status_json_extra "$svc" "$project_dir")"
         else
-          _status_line "!" "${YELLOW}" "$name" "" "blocked (hook needs approval: muster hooks approve ${svc})" "${YELLOW}"
-          _st_bad=$(( _st_bad + 1 ))
+          _status_line "!" "${YELLOW}" "$name" "" "$_blk_label" "${YELLOW}"
+          _st_appr=$(( _st_appr + 1 ))
         fi
         continue
       fi
@@ -319,10 +335,18 @@ cmd_status() {
     echo ""
     local _st_sum="${_st_ok} healthy"
     (( _st_bad > 0 )) && _st_sum="${_st_sum} · ${_st_bad} unhealthy"
+    (( _st_appr > 0 )) && _st_sum="${_st_sum} · ${_st_appr} need$( (( _st_appr == 1 )) && echo s) approval"
     (( _st_off > 0 )) && _st_sum="${_st_sum} · ${_st_off} not checked"
-    if (( _st_bad > 0 )); then
+    if (( _st_bad > 0 || _st_appr > 0 )); then
       warn "$_st_sum"
-      try_hint "muster logs ${_st_bad_svc} --tail 50   or   muster explain ${_st_bad_svc}"
+      if [[ "$_st_appr_cfg" == "true" ]]; then
+        try_hint "muster hooks approve   (muster.json changed since it was approved)"
+      elif (( _st_appr > 0 )); then
+        try_hint "muster hooks approve ${_st_appr_svc}   (review and approve the changed hooks)"
+      fi
+      if [[ -n "$_st_bad_svc" ]]; then
+        try_hint "muster logs ${_st_bad_svc} --tail 50   or   muster explain ${_st_bad_svc}"
+      fi
     else
       ok "$_st_sum"
     fi
