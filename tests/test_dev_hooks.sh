@@ -97,4 +97,54 @@ _test_eq "bare setup in a repo with an upstream" "0" "$RC"
 _test_eq "upstream → git_pull enabled from it" "true origin ${_br}" \
   "$(jq -r '.services.web.git_pull | "\(.enabled) \(.remote) \(.branch)"' "$U/muster.json")"
 
+# ────────────────────────────────────────
+echo ""
+echo "  Dev — default health on a known port, hooks work from any directory"
+# ────────────────────────────────────────
+
+_free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'; }
+
+D="$TEST_TMP/devapp"
+mkdir -p "$D"
+PORT_D=$(_free_port)
+echo 'requests' > "$D/requirements.txt"
+cat > "$D/app.py" <<PY
+import http.server, os
+PORT = int(os.environ.get("PORT", ${PORT_D}))
+http.server.HTTPServer(("127.0.0.1", PORT), http.server.SimpleHTTPRequestHandler).serve_forever()
+PY
+RC=0
+OUT=$(cd "$D" && "$MUSTER_BIN" setup --scan </dev/null 2>&1) || RC=$?
+_test_eq "dev setup --scan on a plain app" "0" "$RC"
+_test_eq "known port → tcp health enabled" "tcp ${PORT_D} true" \
+  "$(jq -r '.services.devapp.health | "\(.type) \(.port) \(.enabled)"' "$D/muster.json")"
+_test_contains "dev hooks get the detected port" "PORT=\"${PORT_D}\"" "$(cat "$D/.muster/hooks/devapp/health.sh")"
+
+mkdir -p "$D/sub/dir"
+RC=0
+OUT=$(cd "$D/sub/dir" && "$MUSTER_BIN" deploy devapp </dev/null 2>&1) || RC=$?
+_test_eq "deploy from a subdirectory" "0" "$RC"
+_test_file_exists "PID file lands in the project, not the cwd" "$D/.muster/pids/devapp.pid"
+_test "no stray .muster in the cwd" test ! -d "$D/sub/dir/.muster"
+RC=0
+OUT=$(cd "$D/sub/dir" && "$MUSTER_BIN" status </dev/null 2>&1) || RC=$?
+_test_contains "status from a subdirectory sees it healthy" "1 healthy" "$OUT"
+(cd "$D" && bash .muster/hooks/devapp/cleanup.sh >/dev/null 2>&1) || true
+
+# Port set but nothing listening → unhealthy (the process alone isn't enough)
+W="$TEST_TMP/portless"
+_gen "$W" dev "sleep 30" "$(_free_port)"
+_hook "$W" deploy
+_test_eq "dev deploy of a process that never binds" "0" "$RC"
+_hook "$W" health
+_test_eq "dev health: port closed → unhealthy" "1" "$RC"
+_test_contains "dev health says why" "nothing answers on port" "$OUT"
+
+# No port → health only checks the process
+N="$TEST_TMP/noport"
+_gen "$N" dev "sleep 30" ""
+_hook "$N" deploy
+_hook "$N" health
+_test_eq "dev health without a port: process alive → healthy" "0" "$RC"
+
 _test_summary

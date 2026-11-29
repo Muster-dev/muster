@@ -8,6 +8,9 @@ set -euo pipefail
 # This hook only runs when muster has no rollout state for the service; it
 # then undoes the last change on the live colour.
 
+# Run from the project root (hooks live in .muster/hooks/<service>/)
+_root="${0%/.muster/hooks/*}"; [[ "$_root" != "$0" && -d "$_root" ]] && cd "$_root"
+
 NAMESPACE="${MUSTER_K8S_NAMESPACE:-{{NAMESPACE}}}"
 BASE="${MUSTER_K8S_DEPLOYMENT:-{{K8S_DEPLOY_NAME}}}"
 TRAFFIC_SVC="${MUSTER_K8S_TRAFFIC_SERVICE:-{{K8S_DEPLOY_NAME}}}"

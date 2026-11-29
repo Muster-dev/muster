@@ -1815,8 +1815,9 @@ _scan_first_file() {
 }
 
 # Detect dev start commands from language/framework files
-# Populates _SCAN_DEV_CMDS with "service|start_cmd|default_port" (the port is
-# empty when the app gives no clue, e.g. a plain python3 app.py worker)
+# Populates _SCAN_DEV_CMDS with "service|start_cmd|port". The port is empty
+# unless the framework default or the source makes it clear (it drives the
+# health check, so a guess would fail it); known ports go to _SCAN_PORTS.
 # Usage: _scan_detect_dev_cmds "/path/to/project"
 _scan_detect_dev_cmds() {
   local dir="$1"
@@ -1828,7 +1829,7 @@ _scan_detect_dev_cmds() {
   local node_entry
   node_entry=$(_scan_first_file "$dir" server.js index.js app.js main.js)
   if [[ -f "${dir}/package.json" ]]; then
-    local dev_cmd="npm run dev" dev_port="3000"
+    local dev_cmd="npm run dev" dev_port=""
 
     # Check for dev script, fallback to start, then a plain entry file
     if ! grep -q '"dev"[[:space:]]*:' "${dir}/package.json" 2>/dev/null; then
@@ -1856,12 +1857,12 @@ _scan_detect_dev_cmds() {
   elif [[ -n "$node_entry" ]] && grep -qE 'require\(|import |listen\(' "${dir}/${node_entry}" 2>/dev/null; then
     local np
     np=$(_scan_src_port "${dir}/${node_entry}")
-    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|node ${node_entry}|${np:-3000}"
+    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|node ${node_entry}|${np}"
   fi
 
   # Go (go.mod, or a plain main.go)
   if [[ -f "${dir}/go.mod" || -f "${dir}/main.go" ]]; then
-    local dev_cmd="go run ." dev_port="8080"
+    local dev_cmd="go run ." dev_port=""
 
     # Check for cmd/*/main.go pattern
     local cmd_main=""
@@ -1915,7 +1916,7 @@ _scan_detect_dev_cmds() {
 
   # Rust
   if [[ -f "${dir}/Cargo.toml" ]]; then
-    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|cargo run|8080"
+    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|cargo run|"
   fi
 
   # Ruby
@@ -1932,6 +1933,13 @@ _scan_detect_dev_cmds() {
   if [[ -f "${dir}/pom.xml" ]]; then
     _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|mvn spring-boot:run|8080"
   fi
+
+  # Known ports become a TCP health check (scan_infer_health)
+  local _e _p
+  for _e in ${_SCAN_DEV_CMDS[@]+"${_SCAN_DEV_CMDS[@]}"}; do
+    _p="${_e##*|}"
+    [[ -n "$_p" ]] && _scan_add_port "${_e%%|*}" "$_p"
+  done
   return 0
 }
 

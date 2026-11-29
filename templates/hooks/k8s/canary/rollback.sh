@@ -6,6 +6,9 @@ set -euo pipefail
 # of running this hook. After a completed canary the new version lives on the
 # stable Deployment, so undoing its last revision is the right rollback.
 
+# Run from the project root (hooks live in .muster/hooks/<service>/)
+_root="${0%/.muster/hooks/*}"; [[ "$_root" != "$0" && -d "$_root" ]] && cd "$_root"
+
 NAMESPACE="${MUSTER_K8S_NAMESPACE:-{{NAMESPACE}}}"
 DEPLOY_NAME="${MUSTER_K8S_DEPLOYMENT:-{{K8S_DEPLOY_NAME}}}"
 

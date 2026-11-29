@@ -1122,7 +1122,7 @@ _setup_noninteractive() {
     _detected_k8s=$(scan_get_path "$svc" "k8s_dir")
 
     # Extract port from health spec for this service
-    local _svc_port="8080"
+    local _svc_port="8080" _svc_port_found=false
     local _hi=0
     while (( _hi < ${#_h_keys[@]} )); do
       if [[ "${_h_keys[$_hi]}" == "$svc" || "${_h_keys[$_hi]}" == "$key" ]]; then
@@ -1132,10 +1132,10 @@ _setup_noninteractive() {
         case "$_h_type" in
           http)
             local _hp="${_h_args#*:}"
-            [[ -n "$_hp" && "$_hp" != "${_h_args%%:*}" ]] && _svc_port="$_hp"
+            [[ -n "$_hp" && "$_hp" != "${_h_args%%:*}" ]] && { _svc_port="$_hp"; _svc_port_found=true; }
             ;;
           tcp)
-            [[ -n "$_h_args" ]] && _svc_port="$_h_args"
+            [[ -n "$_h_args" ]] && { _svc_port="$_h_args"; _svc_port_found=true; }
             ;;
         esac
         break
@@ -1151,7 +1151,7 @@ _setup_noninteractive() {
       if [[ -n "$_auto_h" ]]; then
         local _auto_port=""
         _auto_port=$(_setup_health_port "$_auto_h")
-        [[ -n "$_auto_port" ]] && _svc_port="$_auto_port"
+        [[ -n "$_auto_port" ]] && { _svc_port="$_auto_port"; _svc_port_found=true; }
       fi
     fi
 
@@ -1169,11 +1169,16 @@ _setup_noninteractive() {
       [[ -z "$_start_cmd" ]] && _start_cmd=$(scan_get_dev_cmd "$key")
       _setup_note_start "$key" "$_start_cmd"
     fi
-    if [[ "$stack" == "dev" ]]; then
+    if [[ "$stack" == "dev" || "$stack" == "bare" ]] && ! _is_infra_service "$svc"; then
       local _dev_port
       _dev_port=$(scan_get_dev_port "$svc")
       [[ -z "$_dev_port" ]] && _dev_port=$(scan_get_dev_port "$key")
-      [[ -n "$_dev_port" ]] && _svc_port="$_dev_port"
+      if [[ -n "$_dev_port" ]]; then
+        _svc_port="$_dev_port"
+      elif [[ "$_svc_port_found" == "false" ]]; then
+        # Unknown port: the hooks check the process only (no guessed 8080)
+        _svc_port=""
+      fi
     fi
 
     _setup_copy_hooks "$stack" "$key" "$svc" "$hook_dir" \

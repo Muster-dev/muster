@@ -2,6 +2,9 @@
 set -euo pipefail
 # Rollback {{SERVICE_NAME}} — restart the dev process
 
+# Run from the project root (hooks live in .muster/hooks/<service>/)
+_root="${0%/.muster/hooks/*}"; [[ "$_root" != "$0" && -d "$_root" ]] && cd "$_root"
+
 SERVICE="{{SERVICE_NAME}}"
 PORT="{{PORT}}"
 # Start command: "start" in muster.json, exported as MUSTER_START_CMD, so

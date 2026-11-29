@@ -11,6 +11,9 @@ set -euo pipefail
 # the stable Deployment and the Service selector. Ship manifest changes with
 # `muster deploy {{SERVICE_NAME}} --strategy rolling` (or kubectl) between rollouts.
 
+# Run from the project root (hooks live in .muster/hooks/<service>/)
+_root="${0%/.muster/hooks/*}"; [[ "$_root" != "$0" && -d "$_root" ]] && cd "$_root"
+
 NAMESPACE="${MUSTER_K8S_NAMESPACE:-{{NAMESPACE}}}"
 SERVICE="${MUSTER_K8S_SERVICE:-{{SERVICE_NAME}}}"
 DEPLOY_NAME="${MUSTER_TARGET_DEPLOYMENT:-${MUSTER_K8S_DEPLOYMENT:-{{K8S_DEPLOY_NAME}}}}"

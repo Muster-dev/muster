@@ -2,6 +2,9 @@
 set -euo pipefail
 # Cleanup {{SERVICE_NAME}} (infrastructure) via Docker Compose
 
+# Run from the project root (hooks live in .muster/hooks/<service>/)
+_root="${0%/.muster/hooks/*}"; [[ "$_root" != "$0" && -d "$_root" ]] && cd "$_root"
+
 COMPOSE_FILE="${COMPOSE_FILE:-{{COMPOSE_FILE}}}"
 
 echo "Removing stopped containers..."

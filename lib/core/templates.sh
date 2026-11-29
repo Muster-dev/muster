@@ -112,7 +112,9 @@ _setup_copy_hooks() {
   local dockerfile_path="${6:-Dockerfile}"
   local k8s_path="${7:-k8s/${svc_name}/}"
   local namespace="${8:-default}"
-  local port="${9:-8080}"
+  # dev/bare hooks check the port when one is set: no guessed default there
+  local port="${9:-}"
+  [[ -z "$port" && "$stack" != "dev" && "$stack" != "bare" ]] && port="8080"
   local k8s_deploy_name="${10:-${svc_name}}"
   local start_cmd="${11:-}"
   local strategy="${12:-rolling}"
