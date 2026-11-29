@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  Universal deploy framework with a beautiful TUI. Pure bash, zero dependencies, fully modular.
+  Deploy the setup you already have to any server, even behind NAT. Pure bash (3.2+); needs only jq and curl.
 </p>
 
 <p align="center">

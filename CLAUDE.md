@@ -1,6 +1,6 @@
 # Muster — LLM Guide
 
-> Universal deploy framework. Pure bash (3.2+), zero dependencies, modular TUI.
+> Universal deploy framework. Pure bash (3.2+), only jq + curl required, modular TUI.
 
 ## Quick Reference
 
