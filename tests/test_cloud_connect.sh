@@ -11,9 +11,10 @@ TMP=$(mktemp -d)
 _cc_cleanup() {
   local p
   p=$(cat "$TMP/home/.muster/muster-agent.pid" 2>/dev/null || true)
-  [[ -n "$p" ]] && kill "$p" 2>/dev/null
-  pkill -f "$TMP/bin/muster-agent run" 2>/dev/null
+  [[ -n "$p" ]] && kill "$p" 2>/dev/null || true
+  pkill -f "$TMP/bin/muster-agent run" 2>/dev/null || true
   rm -rf "$TMP"
+  return 0
 }
 trap _cc_cleanup EXIT
 export HOME="$TMP/home"

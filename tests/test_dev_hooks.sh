@@ -23,10 +23,11 @@ _mock_cmd systemctl 'exit 1'
 _dh_cleanup() {
   local f
   for f in "$TEST_TMP"/*/.muster/pids/*.pid; do
-    [[ -f "$f" ]] && kill "$(cat "$f")" 2>/dev/null
+    [[ -f "$f" ]] && kill "$(cat "$f")" 2>/dev/null || true
   done
   rm -rf "${TEST_TMP:?}"
   _mock_cleanup
+  return 0
 }
 trap _dh_cleanup EXIT
 
