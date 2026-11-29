@@ -1604,6 +1604,85 @@ for item in data.get('items', []):
       esac
     done <<< "$health_lines"
   fi
+
+  _scan_k8s_merge_file_services
+}
+
+# Manifests name a service after metadata.name ("acme-api") while the live
+# scan strips the common prefix ("api"). Fold each file-detected entry into
+# its cluster service so one Deployment is one service. File evidence (port,
+# probe) replaces the cluster's "kubectl rollout status" fallback health.
+_scan_k8s_merge_file_services() {
+  local i=0 entry k_svc k_dep
+  while (( i < ${#_SCAN_K8S_NAMES[@]} )); do
+    entry="${_SCAN_K8S_NAMES[$i]}"
+    i=$((i + 1))
+    k_svc="${entry%%|*}" k_dep="${entry#*|}"
+    [[ -z "$k_svc" || -z "$k_dep" || "$k_svc" == "$k_dep" ]] && continue
+
+    local kept=() j=0 found=false
+    while (( j < ${#_SCAN_SERVICES[@]} )); do
+      if [[ "${_SCAN_SERVICES[$j]}" == "$k_dep" ]]; then
+        found=true
+      else
+        kept[${#kept[@]}]="${_SCAN_SERVICES[$j]}"
+      fi
+      j=$((j + 1))
+    done
+    [[ "$found" == "true" ]] || continue
+    _SCAN_SERVICES=()
+    (( ${#kept[@]} > 0 )) && _SCAN_SERVICES=("${kept[@]}")
+    _scan_add_service "$k_svc"
+
+    # Re-key the file-detected entries
+    j=0
+    while (( j < ${#_SCAN_PATHS[@]} )); do
+      case "${_SCAN_PATHS[$j]}" in "${k_dep}|"*) _SCAN_PATHS[$j]="${k_svc}|${_SCAN_PATHS[$j]#*|}" ;; esac
+      j=$((j + 1))
+    done
+    j=0
+    while (( j < ${#_SCAN_PORTS[@]} )); do
+      case "${_SCAN_PORTS[$j]}" in "${k_dep}|"*) _SCAN_PORTS[$j]="${k_svc}|${_SCAN_PORTS[$j]#*|}" ;; esac
+      j=$((j + 1))
+    done
+    j=0
+    while (( j < ${#_SCAN_DEV_CMDS[@]} )); do
+      case "${_SCAN_DEV_CMDS[$j]}" in "${k_dep}|"*) _SCAN_DEV_CMDS[$j]="${k_svc}|${_SCAN_DEV_CMDS[$j]#*|}" ;; esac
+      j=$((j + 1))
+    done
+
+    # Health: a live probe wins; otherwise file evidence (probe or port)
+    # replaces the cluster's rollout-status fallback
+    local h_fallback="${k_svc}|command|kubectl rollout status "
+    local live_probe=false evidence=false
+    [[ -n "$(scan_get_port "$k_svc")" ]] && evidence=true
+    j=0
+    while (( j < ${#_SCAN_HEALTH[@]} )); do
+      case "${_SCAN_HEALTH[$j]}" in
+        "${k_dep}|"*) evidence=true ;;
+        "$h_fallback"*) ;;
+        "${k_svc}|"*) live_probe=true ;;
+      esac
+      j=$((j + 1))
+    done
+    local health=()
+    j=0
+    while (( j < ${#_SCAN_HEALTH[@]} )); do
+      entry="${_SCAN_HEALTH[$j]}"
+      j=$((j + 1))
+      case "$entry" in
+        "$h_fallback"*) [[ "$evidence" == "true" ]] && continue ;;
+        "${k_dep}|"*)
+          [[ "$live_probe" == "true" ]] && continue
+          entry="${k_svc}|${entry#*|}"
+          ;;
+      esac
+      health[${#health[@]}]="$entry"
+    done
+    _SCAN_HEALTH=()
+    (( ${#health[@]} > 0 )) && _SCAN_HEALTH=("${health[@]}")
+  done
+  return 0
 }
 
 # Look up health info for a service from _SCAN_HEALTH
