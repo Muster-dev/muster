@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-29
+
 ### Added
 - `muster setup --cmd svc="python3 app.py"` (repeatable) sets a dev/bare service's start command. It is stored once as `"start"` in muster.json and exported to hooks as `MUSTER_START_CMD`, so `deploy.sh` and `rollback.sh` always agree (before, each hook kept its own `START_CMD` copy and setup could leave it empty). On an existing project `--cmd` updates muster.json in place and re-approves it.
 
