@@ -312,8 +312,8 @@ them.
 
 ## hooks status --json
 
-Approval state of every hook file on this machine (the trust store under
-`~/.muster/trust/`), plus `muster.json` and `.env`.
+Approval state of every file under `.muster/hooks/` on this machine (the
+trust store under `~/.muster/trust/`), plus `muster.json` and `.env`.
 
 ```json
 {
@@ -325,15 +325,35 @@ Approval state of every hook file on this machine (the trust store under
   "files": [
     {"service": "api", "file": "deploy.sh", "key": "api/deploy.sh", "path": ".muster/hooks/api/deploy.sh",
      "state": "changed", "approved_at": "2026-11-26T18:02:11Z",
-     "approved_copy": "/Users/me/.muster/trust/362f…/approved/api/deploy.sh", "dangerous": []}
+     "approved_copy": "/Users/me/.muster/trust/362f…/approved/api/deploy.sh", "dangerous": [], "shared": false},
+    {"service": null, "file": "_common.sh", "key": "_shared/_common.sh", "path": ".muster/hooks/_common.sh",
+     "state": "new", "approved_at": null, "approved_copy": null, "dangerous": [], "shared": true}
   ],
   "config": {"service": null, "file": "muster.json", "key": "_config/muster.json", "path": "muster.json",
-             "state": "approved", "approved_at": "…", "approved_copy": "…", "dangerous": []},
+             "state": "approved", "approved_at": "…", "approved_copy": "…", "dangerous": [], "shared": false},
   "env": null,
-  "pending": ["api/deploy.sh"]
+  "pending": ["api/deploy.sh", "_shared/_common.sh"]
 }
 ```
 
+- `files` order: each service directory's `*.sh` and `justfile`, then
+  shared files (`_shared/…`, sorted), then approved files that are gone.
+- `shared: true` for files every service's approval depends on (hooks can
+  source them). Two kinds:
+  - `_shared/<path>` keys (`service: null`): top-level files such as
+    `_common.sh`, anything two or more directories deep
+    (`_shared/lib/sub/util.sh`), and files other than `*.sh`/`justfile`
+    in a first-level directory (`_shared/api/config.yaml`).
+  - hooks (`*.sh`, `justfile`) of a first-level directory that isn't a
+    service in `muster.json`, such as `lib/`: they keep their `lib/util.sh`
+    key and `service` is the directory name.
+
+  A change to any shared file blocks every service's deploy, rollback and
+  restart until it's approved, and approving any service (or everything)
+  approves the shared files too. `dangerous` is checked only for shared
+  shell files (`*.sh`, `*.bash`, `justfile`).
+- Upgrading from a version without shared entries: approved hooks stay
+  approved; existing shared files show as `new` and are approved once.
 - `state`: `approved`, `changed` (differs from the approved version), `new`
   (never approved here), `missing` (approved, file gone — not pending).
 - `signature`: `valid`, `invalid` (manifest tampered — everything is `new`),
@@ -348,9 +368,9 @@ Approval state of every hook file on this machine (the trust store under
 ## hooks approve --yes [service…] --json
 
 Approves what's pending without a prompt (no sudo; `--yes` is the
-confirmation). With services, approves their pending hooks (and a changed
-`muster.json`, as `deploy --yes` does); without, approves everything
-including `.env`.
+confirmation). With services, approves their pending hooks, pending shared
+files (`_shared/…` and helper-directory hooks) and a changed `muster.json`,
+as `deploy --yes` does; without, approves everything including `.env`.
 
 ```json
 {"ok": true, "count": 2,

@@ -148,17 +148,18 @@ _hooks_api_state() {
 
 # One file entry as JSON into _HOOKS_API_ENTRY, for the state
 # _hooks_api_state just computed. Call directly (not in $(...)).
-# Args: project_dir key path service file
+# Args: project_dir key path service file [shared(true|false)]
 _HOOKS_API_ENTRY=""
 _hooks_api_entry() {
-  local project_dir="$1" key="$2" path="$3" svc="$4" file="$5"
+  local project_dir="$1" key="$2" path="$3" svc="$4" file="$5" shared="${6:-false}"
   local state="$_HOOKS_API_STATE" approved_at="$_HOOKS_API_AT"
   local rel="${path#"${project_dir}"/}"
   local copy
   copy="${_HOOK_TRUST_DIR}/approved/${key}"
   [[ -f "$copy" ]] || copy=""
   local dangers="[]" i=0
-  if [[ "$state" != "missing" && "$key" != _config/* ]]; then
+  if [[ "$state" != "missing" && "$key" != _config/* ]] \
+    && { [[ "$key" != _shared/* ]] || _hook_shared_is_shell "$key"; }; then
     _hooks_api_dangers_v "$path"
     if (( ${#_HOOKS_API_DANGERS[@]} > 0 )); then
       dangers="["
@@ -178,7 +179,7 @@ _hooks_api_entry() {
   _json_str_v "$rel"; j_rel="$_JSON_Q"
   _json_str_v "$approved_at" null; j_at="$_JSON_Q"
   _json_str_v "$copy" null; j_copy="$_JSON_Q"
-  _HOOKS_API_ENTRY="{\"service\":${j_svc},\"file\":${j_file},\"key\":${j_key},\"path\":${j_rel},\"state\":\"${state}\",\"approved_at\":${j_at},\"approved_copy\":${j_copy},\"dangerous\":${dangers}}"
+  _HOOKS_API_ENTRY="{\"service\":${j_svc},\"file\":${j_file},\"key\":${j_key},\"path\":${j_rel},\"state\":\"${state}\",\"approved_at\":${j_at},\"approved_copy\":${j_copy},\"dangerous\":${dangers},\"shared\":${shared}}"
 }
 
 # muster hooks status [--json]
@@ -251,8 +252,20 @@ _hooks_cmd_status() {
       hook_svcs[${#hook_svcs[@]}]="$svc"
     done
   done
-  _hooks_api_load "$manifest" ${hook_files[@]+"${hook_files[@]}"} "$cfg" "${project_dir}/.env"
-  [[ "${MUSTER_HOOK_UNSAFE:-}" == "1" ]] || _hook_danger_prescan ${hook_files[@]+"${hook_files[@]}"}
+  # Shared files: _shared/<rel>, plus helper dirs (not a service in muster.json)
+  _hook_shared_files "$project_dir"
+  local shared_files=() shared_keys=() si=0
+  while (( si < ${#_HOOK_SHARED_KEYS[@]} )); do
+    if [[ "${_HOOK_SHARED_KEYS[$si]}" == _shared/* ]]; then
+      shared_keys[${#shared_keys[@]}]="${_HOOK_SHARED_KEYS[$si]}"
+      shared_files[${#shared_files[@]}]="${_HOOK_SHARED_PATHS[$si]}"
+    fi
+    si=$(( si + 1 ))
+  done
+  _hooks_api_load "$manifest" ${hook_files[@]+"${hook_files[@]}"} ${shared_files[@]+"${shared_files[@]}"} \
+    "$cfg" "${project_dir}/.env"
+  [[ "${MUSTER_HOOK_UNSAFE:-}" == "1" ]] || \
+    _hook_danger_prescan ${hook_files[@]+"${hook_files[@]}"} ${shared_files[@]+"${shared_files[@]}"}
 
   local hi=0
   while (( hi < ${#hook_files[@]} )); do
@@ -263,9 +276,29 @@ _hooks_cmd_status() {
     seen="${seen}${key} "
     [[ -n "$files" ]] && files="${files},"
     _hooks_api_state "$manifest" "$fresh" "$key" "$f"
-    _hooks_api_entry "$project_dir" "$key" "$f" "$svc" "$name"
+    local is_shared=false
+    _hook_dir_is_helper "$svc" && is_shared=true
+    _hooks_api_entry "$project_dir" "$key" "$f" "$svc" "$name" "$is_shared"
     files="${files}${_HOOKS_API_ENTRY}"
     human[${#human[@]}]="${_HOOKS_API_STATE}|${key}"
+    if [[ "$_HOOKS_API_STATE" != "approved" ]]; then
+      all_ok=false
+      [[ -n "$pending" ]] && pending="${pending},"
+      _json_str_v "$key"
+      pending="${pending}${_JSON_Q}"
+    fi
+  done
+  # _shared/ files: no service, they gate every service
+  si=0
+  while (( si < ${#shared_keys[@]} )); do
+    key="${shared_keys[$si]}"; f="${shared_files[$si]}"
+    si=$(( si + 1 ))
+    seen="${seen}${key} "
+    [[ -n "$files" ]] && files="${files},"
+    _hooks_api_state "$manifest" "$fresh" "$key" "$f"
+    _hooks_api_entry "$project_dir" "$key" "$f" "" "${key#_shared/}" true
+    files="${files}${_HOOKS_API_ENTRY}"
+    human[${#human[@]}]="${_HOOKS_API_STATE}|${key#_shared/} (shared)"
     if [[ "$_HOOKS_API_STATE" != "approved" ]]; then
       all_ok=false
       [[ -n "$pending" ]] && pending="${pending},"
@@ -280,10 +313,18 @@ _hooks_cmd_status() {
       [[ -z "$key" || "$key" == _config/* ]] && continue
       [[ "$seen" == *" ${key} "* ]] && continue
       [[ -n "$files" ]] && files="${files},"
-      _hooks_api_state "$manifest" "$fresh" "$key" "${hooks_dir}/${key}"
-      _hooks_api_entry "$project_dir" "$key" "${hooks_dir}/${key}" "${key%%/*}" "${key#*/}"
+      if [[ "$key" == _shared/* ]]; then
+        _hooks_api_state "$manifest" "$fresh" "$key" "${hooks_dir}/${key#_shared/}"
+        _hooks_api_entry "$project_dir" "$key" "${hooks_dir}/${key#_shared/}" "" "${key#_shared/}" true
+        human[${#human[@]}]="missing|${key#_shared/} (shared)"
+      else
+        _hooks_api_state "$manifest" "$fresh" "$key" "${hooks_dir}/${key}"
+        local is_shared=false
+        _hook_dir_is_helper "${key%%/*}" && is_shared=true
+        _hooks_api_entry "$project_dir" "$key" "${hooks_dir}/${key}" "${key%%/*}" "${key#*/}" "$is_shared"
+        human[${#human[@]}]="missing|${key}"
+      fi
       files="${files}${_HOOKS_API_ENTRY}"
-      human[${#human[@]}]="missing|${key}"
     done < <(_hooks_api_keys)
   fi
 
@@ -418,6 +459,22 @@ _hooks_cmd_approve_api() {
         dangers="${dangers}{\"key\":$(_json_str "${svc}/$(basename "$f")"),\"issue\":$(_json_str "$s")}"
       done <<< "$d_lines"
     done
+  done
+  # Shared shell files (approved along with any service)
+  _hook_shared_files "$project_dir"
+  local si=0 sk
+  while (( si < ${#_HOOK_SHARED_KEYS[@]} )); do
+    sk="${_HOOK_SHARED_KEYS[$si]}"; f="${_HOOK_SHARED_PATHS[$si]}"
+    si=$(( si + 1 ))
+    [[ "$f" == *.sh || "$f" == *.bash ]] || continue
+    # helper-dir hooks were scanned above when they're in scope
+    [[ "$sk" != _shared/* ]] && _in_list "${sk%%/*}" "$(printf '%s\n' ${scope[@]+"${scope[@]}"})" && continue
+    d_lines=$(_hooks_api_dangers "$f")
+    [[ -z "$d_lines" ]] && continue
+    while IFS= read -r s; do
+      [[ -n "$dangers" ]] && dangers="${dangers},"
+      dangers="${dangers}{\"key\":$(_json_str "$sk"),\"issue\":$(_json_str "$s")}"
+    done <<< "$d_lines"
   done
   if [[ -n "$dangers" ]]; then
     if [[ "$json" == "true" ]]; then

@@ -207,6 +207,7 @@ _hook_trust_migrate() {
         case "$key" in
           _config/.env) continue ;;
           _config/*) file="${project_dir}/${key#_config/}" ;;
+          _shared/*) file="${project_dir}/.muster/hooks/${key#_shared/}" ;;
           *) file="${project_dir}/.muster/hooks/${key}" ;;
         esac
         [[ -f "$file" ]] || continue
@@ -236,10 +237,157 @@ _hook_trust_save_all() {
       _hook_trust_save_copy "$project_dir" "${svc}/$(basename "$hook_file")" "$hook_file"
     done
   done
+  # Shared files are approved along with any service (see _hook_manifest_approve)
+  _hook_shared_files "$project_dir"
+  local si=0
+  while (( si < ${#_HOOK_SHARED_KEYS[@]} )); do
+    _hook_trust_save_copy "$project_dir" "${_HOOK_SHARED_KEYS[$si]}" "${_HOOK_SHARED_PATHS[$si]}"
+    si=$(( si + 1 ))
+  done
   local cfg
   cfg=$(_hook_config_file "$project_dir")
   [[ -n "$cfg" ]] && _hook_trust_save_copy "$project_dir" "_config/$(basename "$cfg")" "$cfg"
   return 0
+}
+
+# ── Shared hook files ──
+# Hooks can source helpers (.muster/hooks/_common.sh, lib/…), so approval
+# covers every file under .muster/hooks/, not only <service>/*.sh:
+#   <svc>/<name>    *.sh and justfile directly in a first-level directory
+#                   (a service's own hooks; keys unchanged from older
+#                   manifests, so existing approvals stay valid)
+#   _shared/<rel>   every other file: top-level files, nested directories,
+#                   other extensions
+# A first-level directory that isn't a service in muster.json (lib/,
+# helpers/) is shared too: its hooks keep their <dir>/<name> keys, but every
+# service's approval gate checks them, like _shared/ files.
+
+# Configured service keys, space-padded (" api web "), into _HOOK_CFG_SVCS.
+# Empty when muster.json can't be read: then every directory counts as a
+# service (the old behaviour). Args: project_dir
+_HOOK_CFG_SVCS=""
+_hook_config_services() {
+  local project_dir="$1" cfg out s
+  _HOOK_CFG_SVCS=""
+  cfg=$(_hook_config_file "$project_dir")
+  [[ -n "$cfg" ]] && has_cmd jq || return 0
+  out=$(jq -r '.services | if type == "object" then keys[] else empty end' "$cfg" 2>/dev/null) || return 0
+  [[ -n "$out" ]] || return 0
+  _HOOK_CFG_SVCS=" "
+  while IFS= read -r s; do
+    [[ -n "$s" ]] && _HOOK_CFG_SVCS="${_HOOK_CFG_SVCS}${s} "
+  done < <(printf '%s\n' "$out")
+}
+
+# True when a first-level hooks directory is a helper (not a service).
+# Needs _hook_config_services first.
+_hook_dir_is_helper() {
+  [[ -n "$_HOOK_CFG_SVCS" && "$_HOOK_CFG_SVCS" != *" ${1} "* ]]
+}
+
+# Shared files of a project into _HOOK_SHARED_KEYS / _HOOK_SHARED_PATHS:
+# _shared/<rel> files (sorted), then the hooks of helper directories.
+# Sets _HOOK_CFG_SVCS too. Call directly (not in $(...)). Args: project_dir
+_HOOK_SHARED_KEYS=()
+_HOOK_SHARED_PATHS=()
+_hook_shared_files() {
+  local project_dir="$1"
+  local hooks_dir="${project_dir}/.muster/hooks"
+  _HOOK_SHARED_KEYS=()
+  _HOOK_SHARED_PATHS=()
+  _hook_config_services "$project_dir"
+  [[ -d "$hooks_dir" ]] || return 0
+  local p rel
+  # -L: a symlinked helper directory is covered too
+  while IFS= read -r p; do
+    [[ -f "$p" ]] || continue
+    rel="${p#"${hooks_dir}"/}"
+    case "$rel" in
+      logs/*|pids/*) continue ;;
+      */*/*) ;;
+      */*.sh|*/justfile) continue ;;
+    esac
+    [[ "${rel##*/}" == ".DS_Store" ]] && continue
+    _HOOK_SHARED_KEYS[${#_HOOK_SHARED_KEYS[@]}]="_shared/${rel}"
+    _HOOK_SHARED_PATHS[${#_HOOK_SHARED_PATHS[@]}]="$p"
+  done < <(find -L "$hooks_dir" -mindepth 1 -type f 2>/dev/null | LC_ALL=C sort)
+  local d dn f
+  for d in "${hooks_dir}"/*/; do
+    [[ -d "$d" ]] || continue
+    dn="${d%/}"; dn="${dn##*/}"
+    [[ "$dn" == "logs" || "$dn" == "pids" ]] && continue
+    _hook_dir_is_helper "$dn" || continue
+    for f in "${d}"*.sh "${d}"justfile; do
+      [[ -f "$f" ]] || continue
+      _HOOK_SHARED_KEYS[${#_HOOK_SHARED_KEYS[@]}]="${dn}/${f##*/}"
+      _HOOK_SHARED_PATHS[${#_HOOK_SHARED_PATHS[@]}]="$f"
+    done
+  done
+}
+
+# True for shared files the danger scan reads (shell code, not docs/data)
+_hook_shared_is_shell() {
+  case "$1" in
+    *.sh|*.bash|*/justfile|justfile) return 0 ;;
+  esac
+  return 1
+}
+
+# Compare the shared files with the manifest (one jq, one shasum) into
+# _HOOK_SHARED_STATE: one "status|key|path" per file that isn't approved
+# (status: changed or new). Needs _hook_shared_files first; empty when there
+# is no manifest. Args: project_dir
+_HOOK_SHARED_STATE=()
+_hook_shared_check() {
+  local project_dir="$1"
+  _HOOK_SHARED_STATE=()
+  (( ${#_HOOK_SHARED_KEYS[@]} > 0 )) || return 0
+  _hook_trust_resolve "$project_dir"
+  local manifest_file="${_HOOK_TRUST_DIR}/hooks.manifest"
+  [[ -f "$manifest_file" ]] && has_cmd jq || return 0
+
+  local mk=() ms=() k s
+  while IFS=$'\x1f' read -r k s; do
+    [[ -n "$k" ]] || continue
+    mk[${#mk[@]}]="$k"; ms[${#ms[@]}]="$s"
+  done < <(jq -r 'to_entries[] | select(.value | type == "object")
+    | [.key, (.value.sha256 // "" | tostring)] | join("\u001f")' "$manifest_file" 2>/dev/null)
+
+  local hp=() hs=() line
+  while IFS= read -r line; do
+    hp[${#hp[@]}]="${line#*  }"; hs[${#hs[@]}]="${line%%  *}"
+  done < <(shasum -a 256 "${_HOOK_SHARED_PATHS[@]}" 2>/dev/null)
+
+  local i=0 j path expected actual
+  while (( i < ${#_HOOK_SHARED_KEYS[@]} )); do
+    k="${_HOOK_SHARED_KEYS[$i]}"; path="${_HOOK_SHARED_PATHS[$i]}"
+    i=$(( i + 1 ))
+    expected=""; j=0
+    while (( j < ${#mk[@]} )); do
+      [[ "${mk[$j]}" == "$k" ]] && { expected="${ms[$j]}"; break; }
+      j=$(( j + 1 ))
+    done
+    if [[ -z "$expected" ]]; then
+      _HOOK_SHARED_STATE[${#_HOOK_SHARED_STATE[@]}]="new|${k}|${path}"
+      continue
+    fi
+    actual=""; j=0
+    while (( j < ${#hp[@]} )); do
+      [[ "${hp[$j]}" == "$path" ]] && { actual="${hs[$j]}"; break; }
+      j=$(( j + 1 ))
+    done
+    [[ -z "$actual" ]] && actual=$(shasum -a 256 "$path" 2>/dev/null | cut -d' ' -f1)
+    [[ "$actual" != "$expected" ]] && _HOOK_SHARED_STATE[${#_HOOK_SHARED_STATE[@]}]="changed|${k}|${path}"
+  done
+  return 0
+}
+
+# Escape a manifest key for the hand-built JSON in _hook_manifest_generate
+_hook_json_key() {
+  local k="$1"
+  k=${k//\\/\\\\}
+  k=${k//\"/\\\"}
+  printf '%s' "$k"
 }
 
 # Print the project's config file path (muster.json, legacy deploy.json)
@@ -344,6 +492,20 @@ _hook_manifest_generate() {
       [[ "$first" == "true" ]] && first=false || json="${json},"
       json="${json}\"${key}\":{\"sha256\":\"${sha}\",\"generated_at\":\"${ts}\",\"size\":${size}}"
     done
+  done
+
+  # Include shared files (_shared/<rel>; helper-dir hooks are already above)
+  _hook_shared_files "$project_dir"
+  local si=0 skey spath ssha ssize
+  while (( si < ${#_HOOK_SHARED_KEYS[@]} )); do
+    skey="${_HOOK_SHARED_KEYS[$si]}"; spath="${_HOOK_SHARED_PATHS[$si]}"
+    si=$(( si + 1 ))
+    [[ "$skey" == _shared/* ]] || continue
+    ssha=$(shasum -a 256 "$spath" 2>/dev/null | cut -d' ' -f1)
+    [[ -z "$ssha" ]] && continue
+    ssize=$(wc -c < "$spath" | tr -d ' ')
+    [[ "$first" == "true" ]] && first=false || json="${json},"
+    json="${json}\"$(_hook_json_key "$skey")\":{\"sha256\":\"${ssha}\",\"generated_at\":\"${ts}\",\"size\":${ssize}}"
   done
 
   # Include config file (deploy.json or muster.json)
@@ -486,6 +648,24 @@ _hook_manifest_approve() {
     done
   done
 
+  # Shared files run as part of every service, so approving any service (or
+  # all of them) approves them too. Their pending entries are listed with
+  # the service's, so the user has seen them.
+  _hook_shared_files "$project_dir"
+  local si=0 skey spath ssha ssize
+  while (( si < ${#_HOOK_SHARED_KEYS[@]} )); do
+    skey="${_HOOK_SHARED_KEYS[$si]}"; spath="${_HOOK_SHARED_PATHS[$si]}"
+    si=$(( si + 1 ))
+    # Helper-dir hooks were patched above when approving everything
+    [[ -z "$service" && "$skey" != _shared/* ]] && continue
+    ssha=$(shasum -a 256 "$spath" 2>/dev/null | cut -d' ' -f1)
+    [[ -z "$ssha" ]] && continue
+    ssize=$(wc -c < "$spath" | tr -d ' ')
+    jq --arg k "$skey" --arg sha "$ssha" --arg ts "$ts" --argjson sz "$ssize" \
+      '.[$k] = {"sha256": $sha, "generated_at": $ts, "size": $sz}' \
+      "$tmp" > "${tmp}.2" && mv "${tmp}.2" "$tmp"
+  done
+
   # Approve the current config + .env too
   if [[ "$include_config" == "true" ]]; then
     local _cfg
@@ -555,6 +735,27 @@ _hook_manifest_verify_all() {
            issues=$(( issues + 1 )) ;;
       esac
     done
+  done
+
+  # Shared files (_shared/*; helper-dir hooks are listed above)
+  _hook_shared_files "$project_dir"
+  _hook_shared_check "$project_dir"
+  local si=0 skey sst se
+  while (( si < ${#_HOOK_SHARED_KEYS[@]} )); do
+    skey="${_HOOK_SHARED_KEYS[$si]}"
+    si=$(( si + 1 ))
+    [[ "$skey" == _shared/* ]] || continue
+    sst="ok"
+    for se in ${_HOOK_SHARED_STATE[@]+"${_HOOK_SHARED_STATE[@]}"}; do
+      [[ "${se#*|}" == "${skey}|"* ]] && sst="${se%%|*}"
+    done
+    case "$sst" in
+      ok) printf '  %b✓%b %s\n' "${GREEN}" "${RESET}" "${skey#_shared/} (shared)" ;;
+      changed) printf '  %b✗%b %s %b— tampered%b\n' "${RED}" "${RESET}" "${skey#_shared/} (shared)" "${RED}" "${RESET}"
+         issues=$(( issues + 1 )) ;;
+      *) printf '  %b!%b %s %b— not in manifest%b\n' "${YELLOW}" "${RESET}" "${skey#_shared/} (shared)" "${YELLOW}" "${RESET}"
+         issues=$(( issues + 1 )) ;;
+    esac
   done
 
   # Also show config file integrity
@@ -747,7 +948,7 @@ _hook_scan_dangerous_services() {
     [[ -d "$svc_dir" ]] || continue
     svc="${svc_dir%/}"; svc="${svc##*/}"
     [[ "$svc" == "logs" || "$svc" == "pids" ]] && continue
-    if (( $# > 0 )) && ! _in_list "$svc" "$*"; then
+    if (( $# > 0 )) && ! _in_list "$svc" "$(printf '%s\n' "$@")"; then
       continue
     fi
     for hook_file in "${svc_dir}"*.sh; do
@@ -756,6 +957,19 @@ _hook_scan_dangerous_services() {
     done
   done
   [[ "${MUSTER_HOOK_UNSAFE:-}" == "1" ]] && return 0
+  # Shared shell files run with every service
+  _hook_shared_files "$project_dir"
+  local si=0 sp seen
+  while (( si < ${#_HOOK_SHARED_KEYS[@]} )); do
+    sp="${_HOOK_SHARED_PATHS[$si]}"
+    si=$(( si + 1 ))
+    [[ "$sp" == *.sh || "$sp" == *.bash ]] || continue
+    seen=false
+    for hook_file in ${scan[@]+"${scan[@]}"}; do
+      [[ "$hook_file" == "$sp" ]] && { seen=true; break; }
+    done
+    [[ "$seen" == "true" ]] || scan[${#scan[@]}]="$sp"
+  done
   _hook_danger_prescan ${scan[@]+"${scan[@]}"}
   for hook_file in ${scan[@]+"${scan[@]}"}; do
     _hook_scan_dangerous "$hook_file" || danger=1
@@ -878,7 +1092,8 @@ _env_integrity_check() {
 # Args: hook_path project_dir [silent]
 # Returns: 0=safe, 1=blocked
 # Sets _HOOK_SEC_REASON when it fails: path, signature, hook (the hook file
-# changed), config (muster.json / deploy.json changed) or dangerous.
+# changed), config (muster.json / deploy.json changed), shared (a shared
+# file under .muster/hooks/ changed) or dangerous.
 _HOOK_SEC_REASON=""
 _hook_security_check() {
   local hook_path="$1" project_dir="$2"
@@ -944,6 +1159,26 @@ _hook_security_check() {
         "${DIM}" "${RESET}${WHITE}" "${RESET}" "${DIM}" "${RESET}"
     fi
     return 1
+  fi
+
+  # 2b. Shared files (sourced helpers) changed since approval. Files never
+  # approved are left to the approval gate, like a hook missing from the
+  # manifest above.
+  if [[ -f "$manifest_file" ]]; then
+    _hook_shared_files "$project_dir"
+    _hook_shared_check "$project_dir"
+    local _se
+    for _se in ${_HOOK_SHARED_STATE[@]+"${_HOOK_SHARED_STATE[@]}"}; do
+      [[ "${_se%%|*}" == "changed" ]] || continue
+      _HOOK_SEC_REASON="shared"
+      if [[ "$silent" != "silent" ]]; then
+        local _sk="${_se#*|}"; _sk="${_sk%%|*}"
+        err "Shared hook file changed: ${_sk#_shared/}"
+        printf '  %bRun %bmuster hooks approve%b%b to re-sign after intentional edits%b\n' \
+          "${DIM}" "${RESET}${WHITE}" "${RESET}" "${DIM}" "${RESET}"
+      fi
+      return 1
+    done
   fi
 
   # 3. Dangerous command scan
@@ -1014,6 +1249,29 @@ _hook_trust_pending() {
     done
   done
 
+  # Shared files gate every service (a hook may source them). Skip any the
+  # loop above already listed (a helper dir passed as a service).
+  _hook_shared_files "$project_dir"
+  local se sk seen_keys=" "
+  for se in ${_HOOK_PENDING[@]+"${_HOOK_PENDING[@]}"}; do
+    sk="${se#*|}"; seen_keys="${seen_keys}${sk%%|*} "
+  done
+  if [[ "$_HOOK_PENDING_FRESH" == "true" ]]; then
+    local si=0
+    while (( si < ${#_HOOK_SHARED_KEYS[@]} )); do
+      sk="${_HOOK_SHARED_KEYS[$si]}"
+      [[ "$seen_keys" == *" ${sk} "* ]] || \
+        _HOOK_PENDING[${#_HOOK_PENDING[@]}]="new|${sk}|${_HOOK_SHARED_PATHS[$si]}"
+      si=$(( si + 1 ))
+    done
+  else
+    _hook_shared_check "$project_dir"
+    for se in ${_HOOK_SHARED_STATE[@]+"${_HOOK_SHARED_STATE[@]}"}; do
+      sk="${se#*|}"; sk="${sk%%|*}"
+      [[ "$seen_keys" == *" ${sk} "* ]] || _HOOK_PENDING[${#_HOOK_PENDING[@]}]="$se"
+    done
+  fi
+
   if [[ "$_HOOK_PENDING_FRESH" != "true" ]]; then
     _config_integrity_check "$project_dir"
     if [[ $? -eq 1 ]]; then
@@ -1078,10 +1336,13 @@ _hook_trust_approve_pending() {
   done
   local svc
   for svc in "$@"; do
+    # Also approves the shared files (pending ones were listed)
     _hook_manifest_approve "$project_dir" "$svc" "$cfg_pending"
     cfg_pending=false
   done
-  [[ "$cfg_pending" == "true" ]] && _hook_manifest_approve "$project_dir" "__config_only__" true
+  if [[ "$cfg_pending" == "true" ]] || { (( $# == 0 )) && (( ${#_HOOK_PENDING[@]} > 0 )); }; then
+    _hook_manifest_approve "$project_dir" "__config_only__" "$cfg_pending"
+  fi
   return 0
 }
 

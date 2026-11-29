@@ -192,6 +192,8 @@ Approvals live per machine in `~/.muster/trust/<sha256-of-project-path>/` (conta
 1. The manifest signature is valid (signed with `~/.muster/trust/.signing_key`)
 2. Hook file and config hashes match the approved manifest
 
+The manifest covers every file under `.muster/hooks/`, not only `<service>/*.sh`. Hooks can share code — `source "$(dirname "$0")/../_common.sh"`, or a `lib/` directory — and those shared files are approved too: a top-level file, anything in a nested directory, a non-hook file in a service directory, or a directory that isn't a service in `muster.json` (such as `lib/`). Changing a shared file needs re-approval before any service deploys, rolls back or restarts; approving a service approves the shared files with it, and `muster hooks status` lists them with `(shared)`.
+
 If a project is freshly cloned or a hook was edited since its last approval, muster blocks execution until you review and approve the changes:
 
 - **Interactive (TTY):** `muster deploy` / `muster rollback` offers to show the diff and approve, or run `muster hooks approve [service]` (shows pending files/diffs and prompts `[y/N]`).

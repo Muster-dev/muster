@@ -177,4 +177,78 @@ _gate_out=$(cd "$PROJ2" && MUSTER_ROOT="$MUSTER_ROOT" bash -c '
 _test_contains "interactive gate refuses a dangerous hook" "gate_rc=1" "$_gate_out"
 _test_not_contains "interactive gate never offers Approve and deploy" "Approve and deploy" "$_gate_out"
 
+# ────────────────────────────────────────
+echo ""
+echo "  shared hook files (_common.sh, lib/, nested, other extensions)"
+# ────────────────────────────────────────
+
+PROJ3="${TMPDIR}/shared"
+mkdir -p "${PROJ3}/.muster/hooks/api" "${PROJ3}/.muster/hooks/lib/sub"
+sed 's/approve-test/shared-test/' "${PROJ}/muster.json" > "${PROJ3}/muster.json"
+printf '#!/usr/bin/env bash\nsource "$(dirname "$0")/../_common.sh"\necho "deployed $GREETING"\n' > "${PROJ3}/.muster/hooks/api/deploy.sh"
+chmod +x "${PROJ3}/.muster/hooks/api/deploy.sh"
+printf 'GREETING=hello\n' > "${PROJ3}/.muster/hooks/_common.sh"
+printf 'helper() { :; }\n' > "${PROJ3}/.muster/hooks/lib/util.sh"
+printf 'nested\n' > "${PROJ3}/.muster/hooks/lib/sub/data.txt"
+printf 'k: v\n' > "${PROJ3}/.muster/hooks/api/config.yaml"
+
+(cd "$PROJ3" && "$MUSTER_BIN" hooks approve --yes </dev/null >/dev/null 2>&1)
+_rc=0
+_out=$(cd "$PROJ3" && "$MUSTER_BIN" deploy api </dev/null 2>&1) || _rc=$?
+_test_eq "deploy works once everything is approved" "0" "$_rc"
+
+_m3=$(find "$HOME/.muster/trust" -name hooks.manifest -exec grep -l '_shared/_common.sh' {} + 2>/dev/null | head -1)
+_test "manifest covers top-level, nested and non-.sh files" bash -c \
+  'jq -e "has(\"_shared/_common.sh\") and has(\"_shared/lib/sub/data.txt\") and has(\"_shared/api/config.yaml\") and has(\"lib/util.sh\")" "$1" >/dev/null' _ "$_m3"
+
+printf 'GREETING=changed\n' > "${PROJ3}/.muster/hooks/_common.sh"
+_rc=0
+_out=$(cd "$PROJ3" && "$MUSTER_BIN" deploy api </dev/null 2>&1) || _rc=$?
+_test_eq "changing _common.sh blocks the deploy" "1" "$_rc"
+_test_contains "names the shared file" "_shared/_common.sh changed" "$_out"
+_test_not_contains "hook did not run" "deployed changed" "$_out"
+_rc=0
+_out=$(cd "$PROJ3" && "$MUSTER_BIN" hooks approve --yes api </dev/null 2>&1) || _rc=$?
+_test_eq "approving the service approves the shared file" "0" "$_rc"
+_out=$(cd "$PROJ3" && "$MUSTER_BIN" hooks status </dev/null 2>&1) || true
+_test_contains "status shows the shared file approved" "✓ _common.sh (shared)" "$_out"
+_rc=0
+_out=$(cd "$PROJ3" && "$MUSTER_BIN" deploy api </dev/null 2>&1) || _rc=$?
+_test_eq "deploy works after approval" "0" "$_rc"
+
+printf 'helper() { echo hi; }\n' > "${PROJ3}/.muster/hooks/lib/util.sh"
+_rc=0
+(cd "$PROJ3" && "$MUSTER_BIN" deploy api </dev/null >/dev/null 2>&1) || _rc=$?
+_test_eq "a helper dir (lib/, not a service) gates the deploy" "1" "$_rc"
+(cd "$PROJ3" && "$MUSTER_BIN" hooks approve --yes api </dev/null >/dev/null 2>&1)
+
+printf 'nested2\n' > "${PROJ3}/.muster/hooks/lib/sub/data.txt"
+_rc=0
+(cd "$PROJ3" && "$MUSTER_BIN" deploy api </dev/null >/dev/null 2>&1) || _rc=$?
+_test_eq "a nested non-.sh file gates the deploy" "1" "$_rc"
+(cd "$PROJ3" && "$MUSTER_BIN" hooks approve --yes api </dev/null >/dev/null 2>&1)
+
+printf 'rm -rf ~\n' > "${PROJ3}/.muster/hooks/lib/sub/evil.sh"
+_rc=0
+_out=$(cd "$PROJ3" && "$MUSTER_BIN" hooks approve --yes api </dev/null 2>&1) || _rc=$?
+_test_eq "dangerous shared file refused" "1" "$_rc"
+_test_contains "explains the refusal" "dangerous commands found" "$_out"
+rm -f "${PROJ3}/.muster/hooks/lib/sub/evil.sh"
+
+# Upgrade: a manifest from before shared entries asks once, keeps hooks approved
+_mf=$(find "$HOME/.muster/trust" -name hooks.manifest -exec grep -l '_shared/_common.sh' {} + 2>/dev/null | head -1)
+_key_file="$HOME/.muster/.hook_signing_key"
+jq 'with_entries(select(.key | startswith("_shared/") | not))' "$_mf" > "${_mf}.tmp" && mv "${_mf}.tmp" "$_mf"
+openssl dgst -sha256 -hmac "$(cat "$_key_file")" -hex "$_mf" | awk '{print $NF}' > "${_mf}.sig"
+_rc=0
+_out=$(cd "$PROJ3" && "$MUSTER_BIN" hooks status </dev/null 2>&1) || _rc=$?
+_test_contains "old manifest: service hook still approved" "✓ api/deploy.sh" "$_out"
+_test_contains "old manifest: shared file asks for approval" "_common.sh (shared) — not approved yet" "$_out"
+_rc=0
+(cd "$PROJ3" && "$MUSTER_BIN" deploy --yes api </dev/null >/dev/null 2>&1) || _rc=$?
+_test_eq "deploy --yes approves the shared files once" "0" "$_rc"
+_rc=0
+(cd "$PROJ3" && "$MUSTER_BIN" deploy api </dev/null >/dev/null 2>&1) || _rc=$?
+_test_eq "then deploys without asking" "0" "$_rc"
+
 _test_summary
