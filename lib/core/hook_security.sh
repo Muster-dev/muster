@@ -595,6 +595,110 @@ _hook_manifest_verify_all() {
 
 # ── Dangerous command scanner ──
 
+# All danger patterns as one ERE alternation, built once per process.
+_HOOK_DANGER_RE=""
+_hook_danger_re() {
+  [[ -n "$_HOOK_DANGER_RE" ]] && return 0
+  local entry re=""
+  for entry in "${_HOOK_DANGER_PATTERNS[@]}"; do
+    # Split at the last "|": patterns may contain "\|" themselves
+    [[ -n "$re" ]] && re="${re}|"
+    re="${re}(${entry%|*})"
+  done
+  _HOOK_DANGER_RE="$re"
+}
+
+# Candidate lines for many files from a single grep (see _hook_danger_hits).
+#   _HOOK_DANGER_SCANNED      files covered
+#   _HOOK_DANGER_CAND_FILES / _HOOK_DANGER_CAND_LINES   one entry per line
+#                             that matches any pattern
+# Call with no files to clear it. Call directly (not in $(...)).
+_HOOK_DANGER_SCANNED=()
+_HOOK_DANGER_CAND_FILES=()
+_HOOK_DANGER_CAND_LINES=()
+_hook_danger_prescan() {
+  _HOOK_DANGER_SCANNED=()
+  _HOOK_DANGER_CAND_FILES=()
+  _HOOK_DANGER_CAND_LINES=()
+  local f files=()
+  for f in "$@"; do
+    [[ -f "$f" ]] && files[${#files[@]}]="$f"
+  done
+  (( ${#files[@]} > 0 )) || return 0
+  _hook_danger_re
+  local out line rest num
+  out=$(grep -anHE "$_HOOK_DANGER_RE" "${files[@]}" 2>/dev/null)
+  if [[ -n "$out" ]]; then
+    while IFS= read -r line; do
+      # "<path>:<line>:<text>"; match against the known paths (they may
+      # contain ":" themselves)
+      for f in "${files[@]}"; do
+        [[ "$line" == "${f}:"* ]] || continue
+        rest="${line#"${f}":}"
+        num="${rest%%:*}"
+        [[ "$num" =~ ^[0-9]+$ ]] || continue
+        _HOOK_DANGER_CAND_FILES[${#_HOOK_DANGER_CAND_FILES[@]}]="$f"
+        _HOOK_DANGER_CAND_LINES[${#_HOOK_DANGER_CAND_LINES[@]}]="$num"
+        break
+      done
+    done < <(printf '%s\n' "$out")
+  fi
+  _HOOK_DANGER_SCANNED=("${files[@]}")
+}
+
+# Find dangerous lines in one file. One grep over the whole file with every
+# pattern combined finds candidate lines (usually none); only those lines are
+# then tested pattern by pattern, with the same grep -E as before, so the
+# result is identical to checking every line against every pattern. Files
+# covered by _hook_danger_prescan reuse its grep.
+# Fills _HOOK_DANGER_HITS with "line|pattern_index|text", line order, then
+# pattern order (every matching pattern of a line). Comment lines are skipped.
+# Call directly (not in $(...)). Args: file
+_HOOK_DANGER_HITS=()
+_hook_danger_hits() {
+  local f="$1"
+  _HOOK_DANGER_HITS=()
+  [[ -f "$f" ]] || return 0
+  _hook_danger_re
+  local cand="" num rest i=0 scanned=false
+  while (( i < ${#_HOOK_DANGER_SCANNED[@]} )); do
+    if [[ "${_HOOK_DANGER_SCANNED[$i]}" == "$f" ]]; then
+      scanned=true
+      break
+    fi
+    i=$(( i + 1 ))
+  done
+  if [[ "$scanned" == "true" ]]; then
+    i=0
+    while (( i < ${#_HOOK_DANGER_CAND_FILES[@]} )); do
+      [[ "${_HOOK_DANGER_CAND_FILES[$i]}" == "$f" ]] && cand="${cand} ${_HOOK_DANGER_CAND_LINES[$i]}"
+      i=$(( i + 1 ))
+    done
+  else
+    while IFS=: read -r num rest; do
+      [[ "$num" =~ ^[0-9]+$ ]] && cand="${cand} ${num}"
+    done < <(grep -anE "$_HOOK_DANGER_RE" "$f" 2>/dev/null)
+  fi
+  [[ -z "$cand" ]] && return 0
+  cand="${cand} "
+
+  local line n=0 pi entry
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    n=$(( n + 1 ))
+    [[ "$cand" == *" ${n} "* ]] || continue
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+    pi=0
+    while (( pi < ${#_HOOK_DANGER_PATTERNS[@]} )); do
+      entry="${_HOOK_DANGER_PATTERNS[$pi]}"
+      if printf '%s' "$line" | grep -qE "${entry%|*}" 2>/dev/null; then
+        _HOOK_DANGER_HITS[${#_HOOK_DANGER_HITS[@]}]="${n}|${pi}|${line}"
+      fi
+      pi=$(( pi + 1 ))
+    done
+  done < "$f"
+  return 0
+}
+
 # Scan a hook file for dangerous patterns
 # Args: hook_path
 # Returns: 0=clean, 1=dangerous
@@ -606,36 +710,25 @@ _hook_scan_dangerous() {
   # Allow bypass
   [[ "${MUSTER_HOOK_UNSAFE:-}" == "1" ]] && return 0
 
-  local found=0
-  local line_num=0
+  _hook_danger_hits "$hook_path"
 
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line_num=$(( line_num + 1 ))
-
-    # Skip comments
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue
-
-    local pi=0
-    while (( pi < ${#_HOOK_DANGER_PATTERNS[@]} )); do
-      local entry="${_HOOK_DANGER_PATTERNS[$pi]}"
-      # Split at the last "|": patterns may contain "\|" themselves
-      local pattern="${entry%|*}"
-      local desc="${entry##*|}"
-
-      if printf '%s' "$line" | grep -qE "$pattern" 2>/dev/null; then
-        if (( found == 0 )); then
-          err "Dangerous command detected in $(basename "$hook_path"):"
-        fi
-        printf '  %bLine %d:%b %s\n' "${RED}" "$line_num" "${RESET}" "$desc"
-        printf '  %b%s%b\n' "${DIM}" "$line" "${RESET}"
-        found=$(( found + 1 ))
-        # One report per line ("curl | bash" also matches the "| sh" pattern)
-        break
-      fi
-
-      pi=$(( pi + 1 ))
-    done
-  done < "$hook_path"
+  local found=0 i=0 hit n pi line entry last=""
+  while (( i < ${#_HOOK_DANGER_HITS[@]} )); do
+    hit="${_HOOK_DANGER_HITS[$i]}"
+    i=$(( i + 1 ))
+    n="${hit%%|*}"; hit="${hit#*|}"
+    pi="${hit%%|*}"; line="${hit#*|}"
+    # One report per line ("curl | bash" also matches the "| sh" pattern)
+    [[ "$n" == "$last" ]] && continue
+    last="$n"
+    entry="${_HOOK_DANGER_PATTERNS[$pi]}"
+    if (( found == 0 )); then
+      err "Dangerous command detected in $(basename "$hook_path"):"
+    fi
+    printf '  %bLine %d:%b %s\n' "${RED}" "$n" "${RESET}" "${entry##*|}"
+    printf '  %b%s%b\n' "${DIM}" "$line" "${RESET}"
+    found=$(( found + 1 ))
+  done
 
   (( found > 0 )) && return 1
   return 0
@@ -649,18 +742,25 @@ _hook_scan_dangerous_services() {
   local project_dir="$1"; shift
   local hooks_dir="${project_dir}/.muster/hooks"
   local danger=0 svc_dir svc hook_file
+  local scan=()
   for svc_dir in "${hooks_dir}"/*/; do
     [[ -d "$svc_dir" ]] || continue
-    svc=$(basename "$svc_dir")
+    svc="${svc_dir%/}"; svc="${svc##*/}"
     [[ "$svc" == "logs" || "$svc" == "pids" ]] && continue
     if (( $# > 0 )) && ! _in_list "$svc" "$*"; then
       continue
     fi
     for hook_file in "${svc_dir}"*.sh; do
       [[ -f "$hook_file" ]] || continue
-      _hook_scan_dangerous "$hook_file" || danger=1
+      scan[${#scan[@]}]="$hook_file"
     done
   done
+  [[ "${MUSTER_HOOK_UNSAFE:-}" == "1" ]] && return 0
+  _hook_danger_prescan ${scan[@]+"${scan[@]}"}
+  for hook_file in ${scan[@]+"${scan[@]}"}; do
+    _hook_scan_dangerous "$hook_file" || danger=1
+  done
+  _hook_danger_prescan
   return "$danger"
 }
 

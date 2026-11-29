@@ -6,6 +6,10 @@
 #
 # Frontends use these instead of reading ~/.muster/trust directly.
 # Shapes are documented in docs/ENGINE-API.md.
+#
+# hooks status runs before every muster-tui deploy, so the per-file work is
+# kept free of subshells and external commands: one jq reads the manifest,
+# one shasum hashes every file and one grep scans them all for danger.
 
 source "$MUSTER_ROOT/lib/core/engine.sh"
 source "$MUSTER_ROOT/lib/core/hook_security.sh"
@@ -13,29 +17,110 @@ source "$MUSTER_ROOT/lib/core/hook_security.sh"
 # Dangerous-pattern descriptions found in a hook file, one per line
 # ("line N: description"). Prints nothing when clean or bypassed.
 _hooks_api_dangers() {
-  local f="$1"
-  [[ -f "$f" ]] || return 0
-  [[ "${MUSTER_HOOK_UNSAFE:-}" == "1" ]] && return 0
-  local line n=0 pi entry
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    n=$(( n + 1 ))
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue
-    pi=0
-    while (( pi < ${#_HOOK_DANGER_PATTERNS[@]} )); do
-      entry="${_HOOK_DANGER_PATTERNS[$pi]}"
-      if printf '%s' "$line" | grep -qE "${entry%|*}" 2>/dev/null; then
-        printf 'line %d: %s\n' "$n" "${entry##*|}"
-      fi
-      pi=$(( pi + 1 ))
-    done
-  done < "$f"
+  _hooks_api_dangers_v "$1"
+  local i=0
+  while (( i < ${#_HOOKS_API_DANGERS[@]} )); do
+    printf '%s\n' "${_HOOKS_API_DANGERS[$i]}"
+    i=$(( i + 1 ))
+  done
 }
 
-# Manifest value for a key (sha256 / generated_at), empty when absent
+# Same, into the _HOOKS_API_DANGERS array. Call directly (not in $(...)).
+_HOOKS_API_DANGERS=()
+_hooks_api_dangers_v() {
+  local f="$1"
+  _HOOKS_API_DANGERS=()
+  [[ -f "$f" ]] || return 0
+  [[ "${MUSTER_HOOK_UNSAFE:-}" == "1" ]] && return 0
+  _hook_danger_hits "$f"
+  local i=0 hit n pi entry
+  while (( i < ${#_HOOK_DANGER_HITS[@]} )); do
+    hit="${_HOOK_DANGER_HITS[$i]}"
+    i=$(( i + 1 ))
+    n="${hit%%|*}"; hit="${hit#*|}"; pi="${hit%%|*}"
+    entry="${_HOOK_DANGER_PATTERNS[$pi]}"
+    _HOOKS_API_DANGERS[${#_HOOKS_API_DANGERS[@]}]="line ${n}: ${entry##*|}"
+  done
+}
+
+# Manifest entries and file hashes, read once per command into parallel
+# arrays (plain loops over them beat glob matching on one long string):
+#   _HOOKS_API_KEYS / _HOOKS_API_SHAS / _HOOKS_API_ATS  manifest entries,
+#                                       sorted by key (like jq 'keys')
+#   _HOOKS_API_SUM_PATHS / _HOOKS_API_SUM_SHAS           files passed in
+_HOOKS_API_KEYS=()
+_HOOKS_API_SHAS=()
+_HOOKS_API_ATS=()
+_HOOKS_API_SUM_PATHS=()
+_HOOKS_API_SUM_SHAS=()
+# Args: manifest file...
+_hooks_api_load() {
+  local manifest="$1"; shift
+  _HOOKS_API_KEYS=(); _HOOKS_API_SHAS=(); _HOOKS_API_ATS=()
+  _HOOKS_API_SUM_PATHS=(); _HOOKS_API_SUM_SHAS=()
+  local k s a
+  if [[ -f "$manifest" ]] && has_cmd jq; then
+    # Fields split on \x1f (not a whitespace IFS, so empty fields survive)
+    while IFS=$'\x1f' read -r k s a; do
+      [[ -z "$k" ]] && continue
+      _HOOKS_API_KEYS[${#_HOOKS_API_KEYS[@]}]="$k"
+      _HOOKS_API_SHAS[${#_HOOKS_API_SHAS[@]}]="$s"
+      _HOOKS_API_ATS[${#_HOOKS_API_ATS[@]}]="$a"
+    done < <(jq -r 'to_entries | sort_by(.key)[]
+      | [.key, (if (.value | type) == "object"
+                then (.value.sha256 // "" | tostring), (.value.generated_at // "" | tostring)
+                else "", "" end)] | join("\u001f")' "$manifest" 2>/dev/null)
+  fi
+  local f files=()
+  for f in "$@"; do
+    [[ -f "$f" ]] && files[${#files[@]}]="$f"
+  done
+  (( ${#files[@]} > 0 )) || return 0
+  local sha
+  while IFS= read -r sha; do
+    # "<sha>  <path>"; shasum escapes odd names with a leading "\" (those
+    # miss the lookup and fall back to hashing that file on its own)
+    _HOOKS_API_SUM_PATHS[${#_HOOKS_API_SUM_PATHS[@]}]="${sha#*  }"
+    _HOOKS_API_SUM_SHAS[${#_HOOKS_API_SUM_SHAS[@]}]="${sha%%  *}"
+  done < <(shasum -a 256 "${files[@]}" 2>/dev/null)
+}
+
+# Manifest value for a key into _HOOKS_API_SHA (sha256) and _HOOKS_API_AT
+# (generated_at); both empty when the key isn't in the manifest.
 _hooks_api_manifest_get() {
-  local manifest="$1" key="$2" field="$3"
-  [[ -f "$manifest" ]] && has_cmd jq || return 0
-  jq -r --arg k "$key" --arg f "$field" '.[$k][$f] // empty' "$manifest" 2>/dev/null
+  local key="$1" i=0
+  _HOOKS_API_SHA=""
+  _HOOKS_API_AT=""
+  while (( i < ${#_HOOKS_API_KEYS[@]} )); do
+    if [[ "${_HOOKS_API_KEYS[$i]}" == "$key" ]]; then
+      _HOOKS_API_SHA="${_HOOKS_API_SHAS[$i]}"
+      _HOOKS_API_AT="${_HOOKS_API_ATS[$i]}"
+      return 0
+    fi
+    i=$(( i + 1 ))
+  done
+}
+
+# Manifest keys, one per line, sorted
+_hooks_api_keys() {
+  local k
+  for k in ${_HOOKS_API_KEYS[@]+"${_HOOKS_API_KEYS[@]}"}; do
+    printf '%s\n' "$k"
+  done
+}
+
+# sha256 of a file into _HOOKS_API_SHA, from the batch when it's there
+_HOOKS_API_SHA=""
+_hooks_api_sha_v() {
+  local path="$1" i=0
+  while (( i < ${#_HOOKS_API_SUM_PATHS[@]} )); do
+    if [[ "${_HOOKS_API_SUM_PATHS[$i]}" == "$path" ]]; then
+      _HOOKS_API_SHA="${_HOOKS_API_SUM_SHAS[$i]}"
+      return 0
+    fi
+    i=$(( i + 1 ))
+  done
+  _HOOKS_API_SHA=$(shasum -a 256 "$path" 2>/dev/null | cut -d' ' -f1)
 }
 
 # Approval state of one manifest key into _HOOKS_API_STATE / _HOOKS_API_AT.
@@ -44,10 +129,10 @@ _HOOKS_API_STATE=""
 _HOOKS_API_AT=""
 _hooks_api_state() {
   local manifest="$1" fresh="$2" key="$3" path="$4"
-  local expected actual
+  local expected
   _HOOKS_API_STATE="approved"
-  _HOOKS_API_AT=$(_hooks_api_manifest_get "$manifest" "$key" "generated_at")
-  expected=$(_hooks_api_manifest_get "$manifest" "$key" "sha256")
+  _hooks_api_manifest_get "$key"
+  expected="$_HOOKS_API_SHA"
   if [[ "$fresh" == "true" ]]; then
     _HOOKS_API_STATE="new"; _HOOKS_API_AT=""
   elif [[ ! -f "$path" ]]; then
@@ -55,14 +140,16 @@ _hooks_api_state() {
   elif [[ -z "$expected" ]]; then
     _HOOKS_API_STATE="new"
   else
-    actual=$(shasum -a 256 "$path" 2>/dev/null | cut -d' ' -f1)
-    [[ "$actual" != "$expected" ]] && _HOOKS_API_STATE="changed"
+    _hooks_api_sha_v "$path"
+    [[ "$_HOOKS_API_SHA" != "$expected" ]] && _HOOKS_API_STATE="changed"
   fi
   return 0
 }
 
-# One file entry as JSON, for the state _hooks_api_state just computed.
+# One file entry as JSON into _HOOKS_API_ENTRY, for the state
+# _hooks_api_state just computed. Call directly (not in $(...)).
 # Args: project_dir key path service file
+_HOOKS_API_ENTRY=""
 _hooks_api_entry() {
   local project_dir="$1" key="$2" path="$3" svc="$4" file="$5"
   local state="$_HOOKS_API_STATE" approved_at="$_HOOKS_API_AT"
@@ -70,15 +157,28 @@ _hooks_api_entry() {
   local copy
   copy="${_HOOK_TRUST_DIR}/approved/${key}"
   [[ -f "$copy" ]] || copy=""
-  local dangers="[]"
+  local dangers="[]" i=0
   if [[ "$state" != "missing" && "$key" != _config/* ]]; then
-    local d
-    d=$(_hooks_api_dangers "$path")
-    [[ -n "$d" ]] && dangers=$(printf '%s\n' "$d" | _json_lines_array)
+    _hooks_api_dangers_v "$path"
+    if (( ${#_HOOKS_API_DANGERS[@]} > 0 )); then
+      dangers="["
+      while (( i < ${#_HOOKS_API_DANGERS[@]} )); do
+        (( i > 0 )) && dangers="${dangers},"
+        _json_str_v "${_HOOKS_API_DANGERS[$i]}"
+        dangers="${dangers}${_JSON_Q}"
+        i=$(( i + 1 ))
+      done
+      dangers="${dangers}]"
+    fi
   fi
-  printf '{"service":%s,"file":%s,"key":%s,"path":%s,"state":"%s","approved_at":%s,"approved_copy":%s,"dangerous":%s}' \
-    "$(_json_str_or_null "$svc")" "$(_json_str "$file")" "$(_json_str "$key")" "$(_json_str "$rel")" "$state" \
-    "$(_json_str_or_null "$approved_at")" "$(_json_str_or_null "$copy")" "$dangers"
+  local j_svc j_file j_key j_rel j_at j_copy
+  _json_str_v "$svc" null; j_svc="$_JSON_Q"
+  _json_str_v "$file"; j_file="$_JSON_Q"
+  _json_str_v "$key"; j_key="$_JSON_Q"
+  _json_str_v "$rel"; j_rel="$_JSON_Q"
+  _json_str_v "$approved_at" null; j_at="$_JSON_Q"
+  _json_str_v "$copy" null; j_copy="$_JSON_Q"
+  _HOOKS_API_ENTRY="{\"service\":${j_svc},\"file\":${j_file},\"key\":${j_key},\"path\":${j_rel},\"state\":\"${state}\",\"approved_at\":${j_at},\"approved_copy\":${j_copy},\"dangerous\":${dangers}}"
 }
 
 # muster hooks status [--json]
@@ -110,7 +210,9 @@ _hooks_cmd_status() {
     fi
     return 1
   fi
-  load_config
+  # Only CONFIG_FILE is needed here: skip load_config's validation (a dozen
+  # jq calls) so frontends can ask before every deploy without waiting.
+  CONFIG_FILE=$(find_config)
   local project_dir
   project_dir="$(dirname "$CONFIG_FILE")"
   _hook_trust_resolve "$project_dir"
@@ -132,27 +234,46 @@ _hooks_cmd_status() {
 
   local files="" pending="" all_ok=true seen=" "
   local hooks_dir="${project_dir}/.muster/hooks"
-  local svc_dir svc f key
+  local svc_dir svc f key name
   local human=()
+  local cfg
+  cfg=$(_hook_config_file "$project_dir")
+
+  # Every hook file, in the order they're reported
+  local hook_files=() hook_svcs=()
   for svc_dir in "${hooks_dir}"/*/; do
     [[ -d "$svc_dir" ]] || continue
-    svc=$(basename "$svc_dir")
+    svc="${svc_dir%/}"; svc="${svc##*/}"
     [[ "$svc" == "logs" || "$svc" == "pids" ]] && continue
     for f in "${svc_dir}"*.sh "${svc_dir}"justfile; do
       [[ -f "$f" ]] || continue
-      key="${svc}/$(basename "$f")"
-      seen="${seen}${key} "
-      [[ -n "$files" ]] && files="${files},"
-      _hooks_api_state "$manifest" "$fresh" "$key" "$f"
-      files="${files}$(_hooks_api_entry "$project_dir" "$key" "$f" "$svc" "$(basename "$f")")"
-      human[${#human[@]}]="${_HOOKS_API_STATE}|${key}"
-      if [[ "$_HOOKS_API_STATE" != "approved" ]]; then
-        all_ok=false
-        [[ -n "$pending" ]] && pending="${pending},"
-        pending="${pending}$(_json_str "$key")"
-      fi
+      hook_files[${#hook_files[@]}]="$f"
+      hook_svcs[${#hook_svcs[@]}]="$svc"
     done
   done
+  _hooks_api_load "$manifest" ${hook_files[@]+"${hook_files[@]}"} "$cfg" "${project_dir}/.env"
+  [[ "${MUSTER_HOOK_UNSAFE:-}" == "1" ]] || _hook_danger_prescan ${hook_files[@]+"${hook_files[@]}"}
+
+  local hi=0
+  while (( hi < ${#hook_files[@]} )); do
+    f="${hook_files[$hi]}"; svc="${hook_svcs[$hi]}"
+    hi=$(( hi + 1 ))
+    name="${f##*/}"
+    key="${svc}/${name}"
+    seen="${seen}${key} "
+    [[ -n "$files" ]] && files="${files},"
+    _hooks_api_state "$manifest" "$fresh" "$key" "$f"
+    _hooks_api_entry "$project_dir" "$key" "$f" "$svc" "$name"
+    files="${files}${_HOOKS_API_ENTRY}"
+    human[${#human[@]}]="${_HOOKS_API_STATE}|${key}"
+    if [[ "$_HOOKS_API_STATE" != "approved" ]]; then
+      all_ok=false
+      [[ -n "$pending" ]] && pending="${pending},"
+      _json_str_v "$key"
+      pending="${pending}${_JSON_Q}"
+    fi
+  done
+  _hook_danger_prescan
   # Hooks approved earlier whose files are gone
   if [[ "$fresh" == "false" ]] && has_cmd jq; then
     while IFS= read -r key; do
@@ -160,29 +281,33 @@ _hooks_cmd_status() {
       [[ "$seen" == *" ${key} "* ]] && continue
       [[ -n "$files" ]] && files="${files},"
       _hooks_api_state "$manifest" "$fresh" "$key" "${hooks_dir}/${key}"
-      files="${files}$(_hooks_api_entry "$project_dir" "$key" "${hooks_dir}/${key}" "${key%%/*}" "${key#*/}")"
+      _hooks_api_entry "$project_dir" "$key" "${hooks_dir}/${key}" "${key%%/*}" "${key#*/}"
+      files="${files}${_HOOKS_API_ENTRY}"
       human[${#human[@]}]="missing|${key}"
-    done < <(jq -r 'keys[]' "$manifest" 2>/dev/null)
+    done < <(_hooks_api_keys)
   fi
 
   # muster.json (or deploy.json) and .env
-  local cfg cfg_json="null" env_json="null"
-  cfg=$(_hook_config_file "$project_dir")
+  local cfg_json="null" env_json="null"
   if [[ -n "$cfg" ]]; then
-    _hooks_api_state "$manifest" "$fresh" "_config/$(basename "$cfg")" "$cfg"
-    cfg_json=$(_hooks_api_entry "$project_dir" "_config/$(basename "$cfg")" "$cfg" "" "$(basename "$cfg")")
-    human[${#human[@]}]="${_HOOKS_API_STATE}|$(basename "$cfg")"
+    name="${cfg##*/}"
+    _hooks_api_state "$manifest" "$fresh" "_config/${name}" "$cfg"
+    _hooks_api_entry "$project_dir" "_config/${name}" "$cfg" "" "$name"
+    cfg_json="$_HOOKS_API_ENTRY"
+    human[${#human[@]}]="${_HOOKS_API_STATE}|${name}"
     if [[ "$_HOOKS_API_STATE" != "approved" ]]; then
       all_ok=false
       [[ -n "$pending" ]] && pending="${pending},"
-      pending="${pending}$(_json_str "_config/$(basename "$cfg")")"
+      _json_str_v "_config/${name}"
+      pending="${pending}${_JSON_Q}"
     fi
   fi
-  local env_tracked=""
-  env_tracked=$(_hooks_api_manifest_get "$manifest" "_config/.env" "sha256")
+  _hooks_api_manifest_get "_config/.env"
+  local env_tracked="$_HOOKS_API_SHA"
   if [[ -f "${project_dir}/.env" || ( "$fresh" == "false" && -n "$env_tracked" ) ]]; then
     _hooks_api_state "$manifest" "$fresh" "_config/.env" "${project_dir}/.env"
-    env_json=$(_hooks_api_entry "$project_dir" "_config/.env" "${project_dir}/.env" "" ".env")
+    _hooks_api_entry "$project_dir" "_config/.env" "${project_dir}/.env" "" ".env"
+    env_json="$_HOOKS_API_ENTRY"
     human[${#human[@]}]="${_HOOKS_API_STATE}|.env"
     if [[ "$_HOOKS_API_STATE" != "approved" ]]; then
       all_ok=false
