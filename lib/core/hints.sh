@@ -109,6 +109,9 @@ _hr oom_killed 'OOMKilled|Out of memory|out of memory: Killed process|JavaScript
   "Raise the memory limit (k8s resources.limits.memory, compose mem_limit, docker run --memory) or reduce memory use. For Node, set NODE_OPTIONS=--max-old-space-size."
 
 # Kubernetes
+_hr k8s_kubeconfig_permission '(error loading config file|kubeconfig|k3s\.yaml).*permission denied' \
+  "kubectl can't read its kubeconfig file (permission denied). On k3s the default /etc/rancher/k3s/k3s.yaml is readable by root only." \
+  "Copy it to your own kubeconfig: mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown \$(id -u):\$(id -g) ~/.kube/config — then set \"k8s\": {\"kubeconfig\": \"~/.kube/config\"} in muster.json (or export KUBECONFIG=~/.kube/config). For muster-agent, add Environment=KUBECONFIG=… to its systemd unit."
 _hr k8s_unauthorized 'You must be logged in to the server|server has asked for the client to provide credentials|error: Unauthorized|Unauthorized\)?$|forbidden: User .* cannot' \
   "kubectl reached the cluster but your credentials were rejected (expired token or missing permissions)." \
   "Refresh your cluster credentials (e.g. aws eks update-kubeconfig, gcloud container clusters get-credentials, az aks get-credentials) and check RBAC for the namespace."
@@ -559,6 +562,16 @@ _hint_enrich_k8s_namespace() {
     HINT_FIX_CMD="kubectl create namespace ${ns}"
     HINT_FIX_LABEL="Create namespace ${ns}"
   fi
+}
+
+_hint_enrich_k8s_kubeconfig_permission() {
+  local f
+  f=$(printf '%s' "$2" | grep -Eo 'open [^ :]+: permission denied' | head -1 | sed -E 's/^open ([^ :]+): .*/\1/') || true
+  [[ -n "$f" ]] && HINT_TITLE="kubectl can't read its kubeconfig ${f} (permission denied)."
+  if [[ "$f" == "/etc/rancher/k3s/k3s.yaml" ]]; then
+    HINT_TITLE="${HINT_TITLE} That's the k3s default, readable by root only."
+  fi
+  return 0
 }
 
 _hint_enrich_k8s_context() {

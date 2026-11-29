@@ -386,7 +386,7 @@ ${extra}"
   _perf_scan_log "$_DRH_LOG"
   while IFS='=' read -r _ek _ev; do
     [[ -z "$_ek" ]] && continue
-    unset "$_ek"
+    _hook_env_unset "$_ek"
   done <<< "$extra"
   [[ -n "$_saved_dep" ]] && export MUSTER_K8S_DEPLOYMENT="$_saved_dep"
   if (( rc != 0 )) && [[ -f "$_DRH_LOG" ]]; then
@@ -552,12 +552,12 @@ _deploy_rollout_one() {
 
   while IFS='=' read -r _ek _ev; do
     [[ -z "$_ek" ]] && continue
-    unset "$_ek"
+    _hook_env_unset "$_ek"
   done <<< "$_k8s_env_lines"
   if [[ -n "$_cred_env_lines" ]]; then
     while IFS='=' read -r _ek _ev; do
       [[ -z "$_ek" ]] && continue
-      unset "$_ek"
+      _hook_env_unset "$_ek"
     done <<< "$_cred_env_lines"
   fi
   _service_lock_release "$project_dir" "$svc"
@@ -1387,7 +1387,7 @@ ${_k8s_env_lines}"
       if [[ -n "$_k8s_env_lines" ]]; then
         while IFS='=' read -r _ek _ev; do
           [[ -z "$_ek" ]] && continue
-          unset "$_ek"
+          _hook_env_unset "$_ek"
         done <<< "$_k8s_env_lines"
       fi
       _service_lock_release "$project_dir" "$svc"
@@ -1999,7 +1999,7 @@ ${_k8s_env_lines}"
       if [[ -n "$_k8s_env_lines" ]]; then
         while IFS='=' read -r _ek _ev; do
           [[ -z "$_ek" ]] && continue
-          unset "$_ek"
+          _hook_env_unset "$_ek"
         done <<< "$_k8s_env_lines"
       fi
       unset MUSTER_GIT_COMMIT MUSTER_GIT_PREV_COMMIT

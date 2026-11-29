@@ -584,7 +584,7 @@ $(cat "$_hf" 2>/dev/null)"
       local _missing="" _vr
       for _vr in "get configmaps" "create configmaps" "patch configmaps" "get services" "patch services" \
                  "create deployments" "patch deployments" "get replicasets" "get pods"; do
-        if [[ "$(kubectl auth can-i ${_vr} -n "$_RO_NS" 2>/dev/null)" != "yes" ]]; then
+        if [[ "$(k8s_kc_run "$_s" kubectl auth can-i ${_vr} -n "$_RO_NS" 2>/dev/null)" != "yes" ]]; then
           _missing="${_missing}${_missing:+, }${_vr}"
         fi
       done
@@ -592,7 +592,7 @@ $(cat "$_hf" 2>/dev/null)"
         _doc_fail "${_s} (${_RO_TYPE}): kubectl can't ${_missing} in ${_RO_NS} — the rollout engine needs them"
         continue
       fi
-      if ! kubectl get service "$_RO_KSVC" -n "$_RO_NS" &>/dev/null; then
+      if ! k8s_kc_run "$_s" kubectl get service "$_RO_KSVC" -n "$_RO_NS" &>/dev/null; then
         if [[ "$_RO_TYPE" == "blue-green" ]]; then
           _doc_fail "${_s} (blue-green): Service ${_RO_KSVC} not found in ${_RO_NS} — set k8s.service in muster.json"
           continue
@@ -601,7 +601,7 @@ $(cat "$_hf" 2>/dev/null)"
       fi
       if [[ "$_RO_TYPE" == "canary" ]]; then
         local _hpa
-        _hpa=$(kubectl get hpa -n "$_RO_NS" -o json 2>/dev/null | jq -r --arg d "$_RO_DEPLOY" \
+        _hpa=$(k8s_kc_run "$_s" kubectl get hpa -n "$_RO_NS" -o json 2>/dev/null | jq -r --arg d "$_RO_DEPLOY" \
           '[.items[]? | select(.spec.scaleTargetRef.name == $d)] | length' 2>/dev/null)
         [[ "$_hpa" =~ ^[1-9] ]] && _doc_warn "${_s} (canary): an HPA scales ${_RO_DEPLOY} — replica-ratio weights will drift while it rescales"
       fi
@@ -678,17 +678,42 @@ $(cat "$_hf" 2>/dev/null)"
     if [[ "$_needs_kubectl" == "true" && "$MUSTER_HAS_KUBECTL" == "true" ]]; then
       _has_checks=true
 
+      # Project kubeconfig: top-level k8s.kubeconfig, else the first service
+      # that sets one (per-service checks below use each service's own)
+      local _dkc _dsvc
+      _dkc=$(k8s_kubeconfig_for_service "")
+      if [[ -z "$_dkc" ]]; then
+        while IFS= read -r _dsvc; do
+          [[ -z "$_dsvc" ]] && continue
+          _dkc=$(k8s_kubeconfig_for_service "$_dsvc")
+          [[ -n "$_dkc" ]] && break
+        done <<< "$services"
+      fi
+      _doc_kubectl() {
+        if [[ -n "$_dkc" ]]; then
+          ( export KUBECONFIG="$_dkc"; kubectl "$@" )
+        else
+          kubectl "$@"
+        fi
+      }
+      [[ -n "$_dkc" ]] && _doc_pass "kubeconfig (muster.json): ${_dkc}"
+
       # Context
-      local _kctx
-      _kctx=$(kubectl config current-context 2>/dev/null)
+      local _kctx _kerr=""
+      _kctx=$(_doc_kubectl config current-context 2>/dev/null)
       if [[ -n "$_kctx" ]]; then
         _doc_pass "K8s context: ${_kctx}"
       else
-        _doc_fail "No Kubernetes context set"
+        _kerr=$(_doc_kubectl config current-context 2>&1 >/dev/null)
+        if hints_match_text "$_kerr" "" "" && [[ "$HINT_ID" == "k8s_kubeconfig_permission" ]]; then
+          _doc_fail "${HINT_TITLE} ${HINT_TRY}"
+        else
+          _doc_fail "No Kubernetes context set"
+        fi
       fi
 
       # Cluster reachable
-      if kubectl cluster-info &>/dev/null; then
+      if _doc_kubectl cluster-info &>/dev/null; then
         _doc_pass "K8s cluster reachable"
 
         # Namespace checks
@@ -702,7 +727,7 @@ $(cat "$_hf" 2>/dev/null)"
           case " $_ns_checked " in *" $_ns "*) continue ;; esac
           _ns_checked="${_ns_checked} ${_ns}"
 
-          if kubectl get namespace "$_ns" &>/dev/null; then
+          if k8s_kc_run "$_svc" kubectl get namespace "$_ns" &>/dev/null; then
             _doc_pass "Namespace exists: ${_ns}"
           else
             _doc_fail "Namespace not found: ${_ns} — create it: kubectl create namespace ${_ns} (--fix)"
@@ -719,7 +744,7 @@ $(cat "$_hf" 2>/dev/null)"
           [[ -z "$_dep" || "$_dep" == "null" ]] && continue
           [[ -z "$_ns" || "$_ns" == "null" ]] && _ns="default"
 
-          if kubectl get deployment "$_dep" -n "$_ns" &>/dev/null; then
+          if k8s_kc_run "$_svc" kubectl get deployment "$_dep" -n "$_ns" &>/dev/null; then
             _deploy_found=$(( _deploy_found + 1 ))
           else
             _deploy_missing=$(( _deploy_missing + 1 ))
@@ -1299,7 +1324,7 @@ $(cat "$_hf" 2>/dev/null)"
         [[ -z "$_fns" || "$_fns" == "null" || "$_fseen" == *" ${_fns} "* ]] && continue
         _fseen="${_fseen}${_fns} "
         [[ "$_fns" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || continue
-        if _run_with_timeout 8 kubectl get namespace "$_fns" --request-timeout=5s 2>&1 | grep -qi 'not found'; then
+        if k8s_kc_run "$_fsvc" _run_with_timeout 8 kubectl get namespace "$_fns" --request-timeout=5s 2>&1 | grep -qi 'not found'; then
           _fx_ids[${#_fx_ids[@]}]="k8s_namespace"
           _fx_cmds[${#_fx_cmds[@]}]="kubectl create namespace ${_fns}"
           _fx_labels[${#_fx_labels[@]}]="Create namespace ${_fns}"

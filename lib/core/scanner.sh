@@ -1354,7 +1354,7 @@ _scan_resolve_namespace() {
   # Priority 3: kubectl config current namespace
   if [[ "${MUSTER_HAS_KUBECTL:-}" == "true" ]]; then
     local config_ns=""
-    config_ns=$(kubectl config view --minify -o jsonpath='{..namespace}' 2>/dev/null || true)
+    config_ns=$(k8s_kc_run "" kubectl config view --minify -o jsonpath='{..namespace}' 2>/dev/null || true)
     if [[ -n "$config_ns" ]]; then
       echo "$config_ns"
       return 0
@@ -1388,14 +1388,21 @@ scan_k8s_cluster() {
   fi
 
   # Guard: cluster not reachable
-  if ! kubectl cluster-info &>/dev/null; then
-    warn "kubectl available but cluster not reachable — skipping live scan"
+  # (k8s.kubeconfig from an existing muster.json applies; else $KUBECONFIG)
+  local _ci_err=""
+  if ! _ci_err=$(k8s_kc_run "" kubectl cluster-info 2>&1 >/dev/null); then
+    if printf '%s' "$_ci_err" | grep -Eqi '(error loading config file|kubeconfig|k3s\.yaml).*permission denied'; then
+      warn "kubectl can't read its kubeconfig (permission denied) — skipping live scan"
+      printf '    %s\n' "k3s: copy /etc/rancher/k3s/k3s.yaml to ~/.kube/config (chown it to you) or set \"k8s\": {\"kubeconfig\": \"…\"} in muster.json" >&2
+    else
+      warn "kubectl available but cluster not reachable — skipping live scan"
+    fi
     return 0
   fi
 
   # Fetch deployments JSON
   local deploy_json=""
-  deploy_json=$(kubectl get deployments -n "$ns" -o json 2>/dev/null) || {
+  deploy_json=$(k8s_kc_run "" kubectl get deployments -n "$ns" -o json 2>/dev/null) || {
     warn "Failed to list deployments in namespace '$ns'"
     return 0
   }

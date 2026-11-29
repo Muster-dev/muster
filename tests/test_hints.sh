@@ -56,6 +56,14 @@ echo ""
 echo "  Rules engine — exit codes"
 # ────────────────────────────────────────
 
+hints_match_text 'error: error loading config file "/home/me/kc": open /home/me/kc: permission denied' 1 api || true
+_test_eq "unreadable kubeconfig → k8s_kubeconfig_permission" "k8s_kubeconfig_permission" "$HINT_ID"
+_test_contains "names the kubeconfig file" "/home/me/kc (permission denied)" "$HINT_TITLE"
+hints_match_file "$FIX/k8s_kubeconfig_permission__k3s.log" 1 api || true
+_test_contains "k3s default explained" "k3s default, readable by root only" "$HINT_TITLE"
+_test_contains "suggests k8s.kubeconfig" "k8s" "$HINT_TRY"
+_test_contains "mentions the muster-agent unit" "muster-agent" "$HINT_TRY"
+
 hints_match_text "still waiting for rollout" 124 api || true
 _test_eq "exit 124 → deploy_timeout" "deploy_timeout" "$HINT_ID"
 hints_match_text "nothing useful" 127 api || true

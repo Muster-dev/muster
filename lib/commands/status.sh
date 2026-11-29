@@ -85,7 +85,7 @@ _status_json_extra() {
   local replicas="null"
   if [[ "$stack" == "k8s" && "${MUSTER_HAS_KUBECTL:-false}" == "true" ]] && ! remote_is_enabled "$svc"; then
     local rr
-    rr=$(_run_with_timeout 5 kubectl get deployment "$(_engine_k8s_deployment "$svc")" \
+    rr=$(k8s_kc_run "$svc" _run_with_timeout 5 kubectl get deployment "$(_engine_k8s_deployment "$svc")" \
       -n "$(_engine_k8s_namespace "$svc")" -o 'jsonpath={.status.readyReplicas}/{.spec.replicas}' 2>/dev/null)
     if [[ "$rr" == */* ]]; then
       replicas="{\"ready\":$(_json_int "${rr%%/*}" 0),\"desired\":$(_json_int "${rr#*/}" 0)}"
@@ -286,7 +286,7 @@ cmd_status() {
       if [[ -n "$_k8s_env" ]]; then
         while IFS='=' read -r _ek _ev; do
           [[ -z "$_ek" ]] && continue
-          unset "$_ek"
+          _hook_env_unset "$_ek"
         done <<< "$_k8s_env"
       fi
 

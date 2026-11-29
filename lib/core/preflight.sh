@@ -125,16 +125,58 @@ _pf_check_tools() {
   fi
 }
 
+# One pass per kubeconfig the selected services use (k8s.kubeconfig in
+# muster.json; services without one share the inherited KUBECONFIG).
 _pf_check_k8s() {
   local dir="$1"; shift
-  local ctx
-  ctx=$(kubectl config current-context 2>/dev/null)
+  local svc kc kcs="" nl=$'\n'
+  for svc in "$@"; do
+    kc=$(k8s_kubeconfig_for_service "$svc")
+    [[ "${nl}${kcs}" == *"${nl}=${kc}${nl}"* ]] || kcs="${kcs}=${kc}${nl}"
+  done
+  [[ -z "$kcs" ]] && kcs="=${nl}"
+  local line group
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    kc="${line#=}"
+    group=()
+    for svc in "$@"; do
+      [[ "$(k8s_kubeconfig_for_service "$svc")" == "$kc" ]] && group[${#group[@]}]="$svc"
+    done
+    _PF_KC="$kc"
+    _pf_check_k8s_one "$dir" ${group[@]+"${group[@]}"}
+  done <<< "$kcs"
+  _PF_KC=""
+}
+
+# kubectl with the kubeconfig of the group being checked (_PF_KC)
+_PF_KC=""
+_pf_kubectl() {
+  if [[ -n "$_PF_KC" ]]; then
+    ( export KUBECONFIG="$_PF_KC"; _run_with_timeout 10 kubectl "$@" )
+  else
+    _run_with_timeout 10 kubectl "$@"
+  fi
+}
+
+_pf_check_k8s_one() {
+  local dir="$1"; shift
+  local ctx cerr=""
+  local kcnote=""
+  [[ -n "$_PF_KC" ]] && kcnote=" (kubeconfig ${_PF_KC})"
+  if ! cerr=$(_pf_kubectl config current-context 2>&1 >/dev/null); then
+    if hints_match_text "$cerr" "" "" && [[ "$HINT_ID" == "k8s_kubeconfig_permission" ]]; then
+      _pf_add block k8s_kubeconfig_permission "${HINT_TITLE} ${HINT_TRY}"
+      return 0
+    fi
+  fi
+  ctx=$(_pf_kubectl config current-context 2>/dev/null)
   if [[ -z "$ctx" ]]; then
-    _pf_add block k8s_context "kubectl has no current context — pick one: kubectl config use-context <name>"
+    _pf_add block k8s_context "kubectl has no current context${kcnote} — pick one: kubectl config use-context <name>"
     return 0
   fi
   local out=""
-  if ! out=$(_run_with_timeout 10 kubectl version --request-timeout=5s 2>&1 >/dev/null); then
+  if ! out=$(_pf_kubectl version --request-timeout=5s 2>&1 >/dev/null); then
     if hints_match_text "$out" "" "" && [[ "$HINT_ID" == k8s_* ]]; then
       _pf_add block "$HINT_ID" "Kubernetes (context ${ctx}): ${HINT_TITLE}"
     else
@@ -152,7 +194,7 @@ _pf_check_k8s() {
     [[ "$seen" == *" ${ns} "* ]] && continue
     seen="${seen}${ns} "
     local nout=""
-    if ! nout=$(_run_with_timeout 8 kubectl get namespace "$ns" --request-timeout=5s 2>&1 >/dev/null); then
+    if ! nout=$(_pf_kubectl get namespace "$ns" --request-timeout=5s 2>&1 >/dev/null); then
       if printf '%s' "$nout" | grep -qi 'not found'; then
         if [[ "$ns" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]; then
           _pf_add block k8s_namespace "Namespace '${ns}' doesn't exist in context '${ctx}' — create it: kubectl create namespace ${ns}" \

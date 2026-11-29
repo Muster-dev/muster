@@ -186,7 +186,13 @@ _engine_run_script() {
     _remote_build_opts
     remote_exec_stdout "$svc" "$script" "$env_lines"
   else
-    (cd "$(dirname "$CONFIG_FILE")" && bash "$script")
+    (
+      local _k _v
+      while IFS='=' read -r _k _v; do
+        [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && export "$_k=$_v"
+      done <<< "$env_lines"
+      cd "$(dirname "$CONFIG_FILE")" && bash "$script"
+    )
   fi
 }
 

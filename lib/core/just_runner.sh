@@ -85,7 +85,7 @@ _just_remote_run() {
         [[ -z "$_line" ]] && continue
         local _ek="${_line%%=*}"
         local _ev="${_line#*=}"
-        printf 'export %s=%q\n' "$_ek" "$_ev"
+        _env_export_line "$_ek" "$_ev"
       done <<< "$env_lines"
     fi
 

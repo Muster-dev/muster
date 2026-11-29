@@ -140,6 +140,20 @@ _test_contains "warns about a prod context" "looks like production" "$OUT"
 _mock_cmd kubectl 'case "$1 $2" in "config current-context") echo "" ;; esac; exit 0'
 _run "$K" deploy --yes
 _test_contains "no kube context explained" "no current context" "$OUT"
+
+# k3s: the default kubeconfig is root-only; k8s.kubeconfig points elsewhere
+_mock_cmd kubectl 'if [[ "${KUBECONFIG:-}" != "/srv/kc.yaml" ]]; then
+  echo "error: error loading config file \"/etc/rancher/k3s/k3s.yaml\": open /etc/rancher/k3s/k3s.yaml: permission denied" >&2; exit 1
+fi
+case "$1 $2" in "config current-context") echo "default" ;; esac; exit 0'
+_run "$K" deploy --yes
+_test_eq "unreadable kubeconfig blocks" "1" "$RC"
+_test_contains "names the unreadable kubeconfig" "/etc/rancher/k3s/k3s.yaml (permission denied)" "$OUT"
+_test_contains "suggests copying it to ~/.kube/config" "~/.kube/config" "$OUT"
+_mk "$K" '{"name":"Web","health":{"enabled":false},"k8s":{"deployment":"web","namespace":"shop","kubeconfig":"/srv/kc.yaml"}}' 'kubectl rollout restart deployment/web -n shop'
+_run "$K" deploy --yes
+_test_eq "k8s.kubeconfig reaches preflight and the hook" "0" "$RC"
+_mk "$K" '{"name":"Web","health":{"enabled":false},"k8s":{"deployment":"web","namespace":"shop"}}' 'kubectl rollout restart deployment/web -n shop'
 _mock_cmd kubectl 'case "$1 $2" in "config current-context") echo "dev-cluster" ;; esac; exit 0'
 
 # Remote SSH unreachable

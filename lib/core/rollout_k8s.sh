@@ -18,6 +18,7 @@ source "$MUSTER_ROOT/lib/core/remote.sh"
 
 _RO_SVC=""; _RO_NS=""; _RO_DEPLOY=""; _RO_KSVC=""; _RO_CONTAINER=""; _RO_CM=""
 _RO_STRAT=""; _RO_TYPE=""; _RO_REMOTE=false; _RO_PROJECT_DIR=""
+_RO_KC=""            # kubeconfig from muster.json (k8s.kubeconfig), else empty
 _RO_STATE=""
 _RO_VER=""; _RO_VER_FULL=""
 _RO_RESULT=""        # deployed | paused | aborted | failed | degraded
@@ -43,6 +44,12 @@ _ro_ctx() {
   _RO_TYPE=$(printf '%s' "$_RO_STRAT" | jq -r '.type')
   _RO_REMOTE=false
   remote_is_enabled "$svc" && _RO_REMOTE=true
+  # Remote: as written (the remote shell expands ~/); local: ~ expanded
+  if [[ "$_RO_REMOTE" == "true" ]]; then
+    _RO_KC=$(k8s_kubeconfig_raw "$svc")
+  else
+    _RO_KC=$(k8s_kubeconfig_for_service "$svc")
+  fi
   _RO_STATE=""
   [[ -n "$_RO_DEPLOY" ]]
 }
@@ -67,8 +74,11 @@ _ro_kc() {
     _remote_build_opts
     local q
     q=$(printf '%q ' kubectl --request-timeout=30s "$@")
+    [[ -n "$_RO_KC" ]] && q="$(_env_export_line KUBECONFIG "$_RO_KC"); ${q}"
     # shellcheck disable=SC2086
     ssh $_SSH_OPTS "${_REMOTE_USER}@${_REMOTE_HOST}" "$q"
+  elif [[ -n "$_RO_KC" ]]; then
+    KUBECONFIG="$_RO_KC" kubectl --request-timeout=30s "$@"
   else
     kubectl --request-timeout=30s "$@"
   fi
