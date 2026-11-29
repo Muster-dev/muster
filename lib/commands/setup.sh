@@ -898,6 +898,13 @@ _setup_noninteractive() {
     gpi=$((gpi + 1))
   done
 
+  # Upstream of the current branch (bare: enables git_pull), e.g. origin/main
+  local _bare_upstream=""
+  if [[ "$stack" == "bare" ]]; then
+    _bare_upstream=$(git -C "$project_path" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
+    [[ "$_bare_upstream" == */* ]] || _bare_upstream=""
+  fi
+
   # ── Build services JSON ──
   local services_json="{"
   local deploy_order_json="["
@@ -1066,6 +1073,12 @@ _setup_noninteractive() {
       fi
       li=$((li + 1))
     done
+    # Bare servers pull before deploying, but only when the branch tracks a
+    # remote (the old template ran `git pull origin main` unconditionally)
+    if [[ -z "$git_pull_json" && "$stack" == "bare" && -n "$_bare_upstream" ]] && ! _is_infra_service "$svc"; then
+      git_pull_json=",\"git_pull\":{\"enabled\":true,\"remote\":\"${_bare_upstream%%/*}\",\"branch\":\"${_bare_upstream#*/}\"}"
+      _setup_notice "${key}: git pull ${_bare_upstream%%/*} ${_bare_upstream#*/} runs before each deploy (\"git_pull\" in muster.json)"
+    fi
 
     [[ "$first" == "true" ]] && first=false || services_json+=","
     local strategy_json="" _st_type

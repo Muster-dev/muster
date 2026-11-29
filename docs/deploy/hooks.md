@@ -106,7 +106,7 @@ Setup generates hooks from templates in `templates/hooks/<stack>/`:
 | `k8s` | `templates/hooks/k8s/` | `kubectl apply`, `kubectl rollout`, image tagging |
 | `compose` | `templates/hooks/compose/` | `docker compose up`, `docker compose pull` |
 | `docker` | `templates/hooks/docker/` | `docker build`, `docker run` |
-| `bare` | `templates/hooks/bare/` | Generic shell commands, systemd restart |
+| `bare` | `templates/hooks/bare/` | systemd restart when a `<service>.service` unit exists, else the start command under a PID file |
 | `dev` | `templates/hooks/dev/` | PID-managed background processes |
 
 ### Infrastructure Service Templates
@@ -118,6 +118,16 @@ Infrastructure services (redis, postgres, nginx, memcached, etc.) are auto-detec
 - Use `kubectl rollout restart` instead of `kubectl set image` for K8s
 
 This avoids building custom images for off-the-shelf infrastructure services.
+
+### Bare Stack Templates
+
+`bare` hooks restart a systemd unit named after the service when one exists.
+Without one (or without systemd, e.g. in a container) they run the start
+command (`"start"` in muster.json, `MUSTER_START_CMD`) in the background with
+`.muster/pids/<service>.pid` and `.muster/logs/<service>.log`; with neither
+they fail with the exact fix (`muster setup --cmd`, a unit file, or the hook to
+edit). They don't pull code themselves: setup enables `git_pull` when the
+current branch tracks a remote, and muster pulls before the hook.
 
 ### Dev Stack Templates
 

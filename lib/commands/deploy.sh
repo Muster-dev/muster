@@ -464,7 +464,7 @@ _deploy_rollout_one() {
       # shellcheck disable=SC2086
       ssh $_SSH_OPTS "${_REMOTE_USER}@${_REMOTE_HOST}" "cd ${_REMOTE_PROJECT_DIR:-.} && git pull ${_gp_remote} ${_gp_branch}" >/dev/null 2>&1 || _gp_rc=$?
     else
-      git pull "$_gp_remote" "$_gp_branch" >/dev/null 2>&1 || _gp_rc=$?
+      git -C "$project_dir" pull "$_gp_remote" "$_gp_branch" >/dev/null 2>&1 || _gp_rc=$?
     fi
     _perf_stop GIT
     (( _gp_rc != 0 )) && warn "git pull failed for ${name} — deploying the current code" >&2
@@ -1233,7 +1233,7 @@ _deploy_main() {
           # shellcheck disable=SC2086
           ssh $_SSH_OPTS "${_REMOTE_USER}@${_REMOTE_HOST}" "$_gp_cmd" >/dev/null 2>&1 || _gp_rc=$?
         else
-          git pull "$_gp_remote" "$_gp_branch" >/dev/null 2>&1 || _gp_rc=$?
+          git -C "$project_dir" pull "$_gp_remote" "$_gp_branch" >/dev/null 2>&1 || _gp_rc=$?
         fi
         _perf_stop GIT
 
@@ -1585,7 +1585,7 @@ ${_k8s_env_lines}"
             _gp_output=$(ssh $_SSH_OPTS "${_REMOTE_USER}@${_REMOTE_HOST}" "$_gp_cmd" 2>&1) || _gp_rc=$?
           else
             start_spinner "Pulling ${_gp_remote}/${_gp_branch}"
-            _gp_output=$(git pull "$_gp_remote" "$_gp_branch" 2>&1) || _gp_rc=$?
+            _gp_output=$(git -C "$project_dir" pull "$_gp_remote" "$_gp_branch" 2>&1) || _gp_rc=$?
           fi
           stop_spinner
           _perf_stop GIT
