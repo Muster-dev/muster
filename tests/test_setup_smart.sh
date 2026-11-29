@@ -176,6 +176,97 @@ _test_contains "--cmd without = explains" "svc=command" "$OUT"
 _hook_env=$(cd "$C" && MUSTER_START_CMD='echo from-config' bash -c 'source .muster/hooks/web/deploy.sh' 2>&1 | head -1) || true
 _test_contains "deploy.sh prefers MUSTER_START_CMD" "echo from-config" "$_hook_env"
 (cd "$C" && bash .muster/hooks/web/cleanup.sh >/dev/null 2>&1) || true
+_run "$C" setup --cmd "web=$(printf 'python3 a.py\nrm -rf x')"
+_test_eq "--cmd with a newline fails" "1" "$RC"
+_test_contains "--cmd with a newline explains" "single line" "$OUT"
+_run "$C" setup --cmd "web=$(printf '%*s' 1100 '' | tr ' ' x)"
+_test_eq "--cmd that is too long fails" "1" "$RC"
+
+# ────────────────────────────────────────
+echo ""
+echo "  Setup — --deploy-cmd wraps an existing deploy script (#19)"
+# ────────────────────────────────────────
+
+D="$TEST_TMP/wrap"
+_mk_compose "$D"
+cat > "$D/k8s-deploy.sh" <<'SH'
+#!/usr/bin/env bash
+echo "deployed $1 cwd=$PWD root=$MUSTER_PROJECT_DIR" > deployed.txt
+SH
+chmod +x "$D/k8s-deploy.sh"
+printf 'deploy:\n\t./k8s-deploy.sh api\n' > "$D/Makefile"
+
+RC=0
+OUT=$(cd "$D" && MUSTER_TOKEN="" "$MUSTER_BIN" setup --scan --dry-run </dev/null 2>&1) || RC=$?
+_test_contains "dry run suggests the deploy script" "Found deploy script k8s-deploy.sh" "$OUT"
+_test_contains "dry run suggests make deploy" '--deploy-cmd api="make deploy"' "$OUT"
+
+_run "$D" setup --scan
+_test_eq "scan with deploy scripts exits 0" "0" "$RC"
+_test_contains "--scan reports the deploy script" "Found deploy script k8s-deploy.sh" "$OUT"
+_test_eq "--scan never wires a deploy script" "null" "$(jq -r '.services.api.deploy_cmd' "$D/muster.json")"
+_test_not_contains "--scan keeps the template deploy.sh" "MUSTER_DEPLOY_CMD" "$(cat "$D/.muster/hooks/api/deploy.sh")"
+
+_run "$D" setup --deploy-cmd 'api=./k8s-deploy.sh api'
+_test_eq "--deploy-cmd alone updates an existing project" "0" "$RC"
+_test_eq "--deploy-cmd stored as deploy_cmd" "./k8s-deploy.sh api" "$(jq -r '.services.api.deploy_cmd' "$D/muster.json")"
+_test "deploy.sh runs MUSTER_DEPLOY_CMD" grep -q 'exec bash -c "\$DEPLOY_CMD"' "$D/.muster/hooks/api/deploy.sh"
+_test "deploy.sh has the project-root preamble" grep -qF '_root="${0%/.muster/hooks/*}"' "$D/.muster/hooks/api/deploy.sh"
+_test "health.sh still from the compose template" grep -q 'docker\|curl\|nc ' "$D/.muster/hooks/api/health.sh"
+_test_not_contains "other services keep their deploy.sh" "MUSTER_DEPLOY_CMD" "$(cat "$D/.muster/hooks/redis/deploy.sh")"
+_run "$D" status
+_test_not_contains "--deploy-cmd in place keeps hooks approved" "approval" "$OUT"
+
+# The wrapper runs the command from the project root, whatever the cwd
+mkdir -p "$D/sub"
+(cd "$D/sub" && MUSTER_DEPLOY_CMD='./k8s-deploy.sh api' bash ../.muster/hooks/api/deploy.sh >/dev/null 2>&1) || true
+_test_contains "wrapper runs the script from the project root" "deployed api cwd=$(cd "$D" && pwd)" "$(cat "$D/deployed.txt" 2>/dev/null)"
+RC=0
+OUT=$(cd "$D" && MUSTER_DEPLOY_CMD='' bash .muster/hooks/api/deploy.sh 2>&1) || RC=$?
+_test_eq "wrapper fails without a command" "1" "$RC"
+_test_contains "wrapper names the fix" "muster setup --deploy-cmd api=" "$OUT"
+
+# An edited deploy.sh is backed up before the wrapper replaces it
+echo '# my edit' >> "$D/.muster/hooks/api/deploy.sh"
+_run "$D" setup --deploy-cmd 'api=make deploy'
+_test_eq "--deploy-cmd over an edited deploy.sh exits 0" "0" "$RC"
+_test_eq "--deploy-cmd replaces the value" "make deploy" "$(jq -r '.services.api.deploy_cmd' "$D/muster.json")"
+_test_contains "edited deploy.sh is backed up" "Backed up your edited hooks" "$OUT"
+_test_not_contains "wrapper replaced the edited deploy.sh" "# my edit" "$(cat "$D/.muster/hooks/api/deploy.sh")"
+
+_run "$D" setup --deploy-cmd 'nope=./x.sh'
+_test_eq "--deploy-cmd for an unknown service fails" "1" "$RC"
+_test_contains "unknown service named once" "Unknown service: nope" "$OUT"
+_test_eq "unknown service error printed once" "1" "$(printf '%s\n' "$OUT" | grep -c 'Unknown service: nope')"
+_run "$D" setup --deploy-cmd "api=$(printf './a.sh\n./b.sh')"
+_test_eq "--deploy-cmd with a newline fails" "1" "$RC"
+_test_contains "--deploy-cmd with a newline explains" "single line" "$OUT"
+_run "$D" setup --deploy-cmd 'api'
+_test_eq "--deploy-cmd without = fails" "1" "$RC"
+
+# Non-interactive setup with --deploy-cmd generates the wrapper directly
+W="$TEST_TMP/wrapk8s"
+mkdir -p "$W"
+_mock_cmd kubectl 'exit 1'
+_run "$W" setup --stack k8s --services api,redis --deploy-cmd 'api=./k8s-deploy.sh api'
+_test_eq "k8s setup with --deploy-cmd exits 0" "0" "$RC"
+_test_eq "k8s: deploy_cmd stored" "./k8s-deploy.sh api" "$(jq -r '.services.api.deploy_cmd' "$W/muster.json")"
+_test "k8s: deploy.sh is the wrapper" grep -q 'MUSTER_DEPLOY_CMD' "$W/.muster/hooks/api/deploy.sh"
+_test "k8s: health.sh is rollout status" grep -q 'rollout status' "$W/.muster/hooks/api/health.sh"
+_test "k8s: rollback.sh is rollout undo" grep -q 'rollout undo' "$W/.muster/hooks/api/rollback.sh"
+_test "k8s: logs.sh is kubectl logs" grep -q 'kubectl logs' "$W/.muster/hooks/api/logs.sh"
+_test_not_contains "k8s: redis keeps its template" "MUSTER_DEPLOY_CMD" "$(cat "$W/.muster/hooks/redis/deploy.sh")"
+
+# Hooks run from the project root with MUSTER_PROJECT_DIR, even from a subdir
+B="$TEST_TMP/wrapbare"
+mkdir -p "$B/sub"
+cp "$D/k8s-deploy.sh" "$B/"
+_run "$B" setup --stack bare --services api --health api=none --deploy-cmd 'api=./k8s-deploy.sh api'
+_test_eq "bare setup with --deploy-cmd exits 0" "0" "$RC"
+_run "$B/sub" deploy api
+_test_eq "deploy via the wrapper from a subdir exits 0" "0" "$RC"
+_test_contains "deploy ran the script from the root with MUSTER_PROJECT_DIR" \
+  "deployed api cwd=$(cd "$B" && pwd) root=$(cd "$B" && pwd)" "$(cat "$B/deployed.txt" 2>/dev/null)"
 
 _run "$E" setup --updat
 _test_contains "setup flag typo suggests the flag" "Did you mean: --update?" "$OUT"
@@ -201,6 +292,17 @@ if command -v python3 >/dev/null 2>&1; then
   _test_contains "offers Update (keep my changes)" "Update (keep my changes)" "$_out"
   _test_contains "offers Start over" "Start over" "$_out"
   _test_contains "Cancel changes nothing" "nothing changed" "$_out"
+
+  # Fresh project with a deploy script: the wizard offers it per app service
+  I="$TEST_TMP/wizard-wrap"
+  _mk_compose "$I"
+  printf '#!/usr/bin/env bash\necho hi\n' > "$I/k8s-deploy.sh"
+  _out=$(python3 "$SCRIPT_DIR/pty_drive.py" "$I" 25 "Choose [1-3]:=>1\n" "Choose [1-2]:=>1\n" \
+    -- "$MUSTER_BIN" --minimal setup 2>&1) || true
+  _test_contains "wizard asks about the deploy script" "Found deploy script k8s-deploy.sh — use it for api?" "$_out"
+  _test_eq "wizard yes stores deploy_cmd" "./k8s-deploy.sh" "$(jq -r '.services.api.deploy_cmd' "$I/muster.json" 2>/dev/null)"
+  _test "wizard yes writes the wrapper deploy.sh" grep -q 'MUSTER_DEPLOY_CMD' "$I/.muster/hooks/api/deploy.sh"
+  _test_eq "wizard doesn't ask for infra services" "null" "$(jq -r '.services.redis.deploy_cmd' "$I/muster.json" 2>/dev/null)"
 fi
 
 _test_summary

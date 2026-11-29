@@ -442,8 +442,8 @@ config_set() {
   fi
 }
 
-# Return hook env vars for a service: MUSTER_DEPLOY_TIMEOUT and
-# MUSTER_START_CMD (any stack), then the k8s ones (from .services.<svc>.k8s)
+# Return hook env vars for a service: MUSTER_DEPLOY_TIMEOUT, MUSTER_START_CMD
+# and MUSTER_DEPLOY_CMD (any stack), then the k8s ones (.services.<svc>.k8s)
 # Outputs MUSTER_K8S_DEPLOYMENT=name, MUSTER_K8S_NAMESPACE=ns, MUSTER_K8S_SERVICE=svc
 # Usage: k8s_env_for_service "api"
 k8s_env_for_service() {
@@ -461,6 +461,12 @@ k8s_env_for_service() {
   start_cmd=$(config_get ".services.${svc}.start")
   [[ "$start_cmd" == "null" ]] && start_cmd=""
   echo "MUSTER_START_CMD=${start_cmd}"
+  # Project deploy command ("deploy_cmd", muster setup --deploy-cmd) that the
+  # generated deploy.sh runs. Always printed, like MUSTER_START_CMD.
+  local deploy_cmd
+  deploy_cmd=$(config_get ".services.${svc}.deploy_cmd")
+  [[ "$deploy_cmd" == "null" ]] && deploy_cmd=""
+  echo "MUSTER_DEPLOY_CMD=${deploy_cmd}"
   deployment=$(config_get ".services.${svc}.k8s.deployment")
   namespace=$(config_get ".services.${svc}.k8s.namespace")
   [[ "$deployment" == "null" || -z "$deployment" ]] && return

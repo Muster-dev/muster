@@ -316,4 +316,32 @@ _excl_rc=0
 _scan_is_excluded "$TMPDIR" "src/main.go" || _excl_rc=$?
 _test "_scan_is_excluded allows normal directory" test "$_excl_rc" -ne 0
 
+echo ""
+echo "  Existing deploy scripts (setup --deploy-cmd suggestions)"
+
+_p_ds="${TMPDIR}/deploy-scripts"
+mkdir -p "${_p_ds}/deploy" "${_p_ds}/scripts" "${_p_ds}/archived"
+touch "${_p_ds}/deploy.sh" "${_p_ds}/k8s-deploy.sh" "${_p_ds}/deploy/prod.sh" \
+  "${_p_ds}/scripts/deploy.sh" "${_p_ds}/archived/old-deploy.sh" "${_p_ds}/predeploy.txt"
+printf 'build:\n\tgo build\ndeploy: build\n\t./deploy.sh\n' > "${_p_ds}/Makefile"
+printf 'set shell := ["bash", "-c"]\n\ndeploy env="prod":\n    ./deploy.sh {{env}}\n' > "${_p_ds}/justfile"
+echo 'version: "3"' > "${_p_ds}/docker-compose.yml"
+scan_project "$_p_ds" 2>/dev/null
+_ds_all=$(printf '%s\n' ${_SCAN_DEPLOY_SCRIPTS[@]+"${_SCAN_DEPLOY_SCRIPTS[@]}"})
+_test_contains "detects deploy.sh" "./deploy.sh|deploy.sh" "$_ds_all"
+_test_contains "detects *-deploy.sh" "./k8s-deploy.sh|k8s-deploy.sh" "$_ds_all"
+_test_contains "detects deploy/*.sh" "./deploy/prod.sh|deploy/prod.sh" "$_ds_all"
+_test_contains "detects scripts/deploy.sh" "./scripts/deploy.sh|scripts/deploy.sh" "$_ds_all"
+_test_contains "detects a Makefile deploy: target" "make deploy|Makefile" "$_ds_all"
+_test_contains "detects a justfile deploy recipe (with params)" "just deploy|justfile" "$_ds_all"
+_test_not_contains "skips archived/ scripts" "old-deploy" "$_ds_all"
+_test_eq "deploy scripts don't change the stack" "compose" "$_SCAN_STACK"
+
+_p_nods="${TMPDIR}/no-deploy-scripts"
+mkdir -p "$_p_nods"
+printf 'deploy_dir := out\npredeploy:\n\techo\n' > "${_p_nods}/Makefile"
+printf 'deployer := "x"\n' > "${_p_nods}/justfile"
+scan_project "$_p_nods" 2>/dev/null
+_test_eq "no deploy target/recipe → nothing found" "0" "${#_SCAN_DEPLOY_SCRIPTS[@]}"
+
 _test_summary

@@ -47,6 +47,9 @@ _logs_api() {
   project_dir="$(dirname "$CONFIG_FILE")"
   local hook_dir="${project_dir}/.muster/hooks/${target}"
   local hook="${hook_dir}/logs.sh"
+  # Local hooks run from the project root (docs/deploy/hooks.md)
+  export MUSTER_PROJECT_DIR="$project_dir"
+  cd "$project_dir" 2>/dev/null || true
   local stack
   stack=$(_engine_service_stack "$target" "$project_dir")
   local fflag="" source="" script=""

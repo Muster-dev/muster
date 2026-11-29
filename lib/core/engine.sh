@@ -166,7 +166,7 @@ _engine_run_script() {
     _remote_build_opts
     remote_exec_stdout "$svc" "$script" "$env_lines"
   else
-    (cd "$(dirname "$CONFIG_FILE")" && bash "$script")
+    (cd "$(dirname "$CONFIG_FILE")" && export MUSTER_PROJECT_DIR="$PWD" && bash "$script")
   fi
 }
 

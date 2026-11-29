@@ -49,7 +49,15 @@ _test_eq "redis role" "infra" "$(printf '%s' "$out" | jq -r '.services[] | selec
 _test_eq "redis uses infra hook template" "compose/infra" "$(printf '%s' "$out" | jq -r '.services[] | select(.key=="redis") | .hooks_template')"
 _test_eq "api health" "tcp:8080" "$(printf '%s' "$out" | jq -r '.services[] | select(.key=="api") | "\(.health.type):\(.health.port)"')"
 _test_contains "api source files include its Dockerfile" "api/Dockerfile" "$(printf '%s' "$out" | jq -r '.services[] | select(.key=="api") | .source_files | join(",")')"
+_test_eq "no deploy scripts → empty deploy_scripts" "0" "$(printf '%s' "$out" | jq '.deploy_scripts | length')"
 _test "nothing written" bash -c '[[ ! -e "$1/muster.json" && ! -d "$1/.muster" ]]' _ "$TMP/scan"
+printf 'deploy:\n\techo deploying\n' > "$TMP/scan/Makefile"
+out=$("$M" setup --scan --dry-run --json --path "$TMP/scan" 2>/dev/null)
+rm -f "$TMP/scan/Makefile"
+_test_eq "Makefile deploy target in deploy_scripts" "Makefile|make deploy" \
+  "$(printf '%s' "$out" | jq -r '.deploy_scripts[0] | "\(.file)|\(.command)"')"
+_test_contains "deploy_scripts carries the --deploy-cmd suggestion" '--deploy-cmd api="make deploy"' \
+  "$(printf '%s' "$out" | jq -r '.deploy_scripts[0].suggestion')"
 out=$(MUSTER_TOKEN="" "$M" setup --scan --dry-run --json --path "$TMP/scan" 2>&1) && rc=0 || rc=$?
 _test_eq "needs a token" "1" "$rc"
 

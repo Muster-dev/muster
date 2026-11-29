@@ -1209,7 +1209,14 @@ _setup_noninteractive() {
       "${_detected_k8s:-k8s/${svc}/}" \
       "$_ns" "$_svc_port" "$_k8s_deploy_name" "$_start_cmd" \
       "$( [[ "$stack" == "k8s" ]] && _setup_strategy_for "$svc" "$key" )"
+
+    # --deploy-cmd: deploy.sh runs the project's own command instead
+    if [[ -n "$(_setup_deploy_cmd_for "$svc" "$key")" ]]; then
+      _setup_write_deploy_cmd_hook "$hook_dir" "$key" "$stack"
+      [[ "$stack" == "k8s" ]] && _setup_deploy_cmd_strategy_notice "$key" "$(_setup_strategy_for "$svc" "$key")"
+    fi
   done
+  _setup_note_deploy_scripts "${ordered_services[@]}"
 
   # Write muster.json (without absolute root path)
   _setup_write_config "$config_path" "$project_name" "$services_json" "$deploy_order_json"
@@ -1217,6 +1224,13 @@ _setup_noninteractive() {
   _setup_txn_commit || return 1
   _setup_apply_starts "$project_path"
   config_path="${project_path}/muster.json"
+  local _dc_spec
+  for _dc_spec in ${_FLAG_DEPLOY_CMD[@]+"${_FLAG_DEPLOY_CMD[@]}"}; do
+    if [[ "$(jq -r --arg s "${_dc_spec%%=*}" --arg k "$(_svc_to_key "${_dc_spec%%=*}")" \
+          '.services | has($s) or has($k)' "$config_path" 2>/dev/null)" != "true" ]]; then
+      _setup_notice "--deploy-cmd ${_dc_spec%%=*}=… ignored: no service ${_dc_spec%%=*}"
+    fi
+  done
 
   # .gitignore
   _setup_update_gitignore "$project_path"
@@ -1254,6 +1268,127 @@ _FLAG_REMOTE=()
 _FLAG_GIT_PULL=()
 _FLAG_STRATEGY=()
 _FLAG_CMD=()
+_FLAG_DEPLOY_CMD=()
+
+# Longest command --cmd / --deploy-cmd accept (longer belongs in a script)
+_SETUP_CMD_MAX=1024
+
+# Validate a svc=command spec given to --cmd or --deploy-cmd: a service, one
+# line, not absurdly long. Usage: _setup_check_cmd_spec flag spec example
+_setup_check_cmd_spec() {
+  local flag="$1" spec="$2" example="$3"
+  if [[ "$spec" != *=* || -z "${spec%%=*}" || -z "${spec#*=}" ]]; then
+    err "${flag} needs svc=command (got \"${spec}\")"
+    try_hint "muster setup ${flag} ${example}"
+    return 1
+  fi
+  local svc="${spec%%=*}" cmd="${spec#*=}"
+  case "$cmd" in
+    *$'\n'*|*$'\r'*)
+      err "${flag} for ${svc}: the command must be a single line"
+      try_hint "put the steps in a script and pass that: muster setup ${flag} ${example}"
+      return 1 ;;
+  esac
+  if (( ${#cmd} > _SETUP_CMD_MAX )); then
+    err "${flag} for ${svc}: the command is ${#cmd} characters (max ${_SETUP_CMD_MAX})"
+    try_hint "put the steps in a script and pass that: muster setup ${flag} ${example}"
+    return 1
+  fi
+  return 0
+}
+
+# Deploy command given with --deploy-cmd for a service (svc or its key), else ""
+_setup_deploy_cmd_for() {
+  local i=0 spec
+  while (( i < ${#_FLAG_DEPLOY_CMD[@]} )); do
+    spec="${_FLAG_DEPLOY_CMD[$i]}"
+    if [[ "${spec%%=*}" == "$1" || "${spec%%=*}" == "${2:-$1}" ]]; then
+      printf '%s' "${spec#*=}"
+      return 0
+    fi
+    i=$(( i + 1 ))
+  done
+}
+
+# Blue-green/canary deploy into $MUSTER_TARGET_DEPLOYMENT, which a project's
+# own script doesn't know about. Usage: _setup_deploy_cmd_strategy_notice svc strategy
+_setup_deploy_cmd_strategy_notice() {
+  case "${2:-}" in
+    blue-green|canary)
+      _setup_notice "${1}: its ${2} rollout deploys into \$MUSTER_TARGET_DEPLOYMENT — make your deploy command use it (and \$MUSTER_IMAGE_TAG)" ;;
+  esac
+  return 0
+}
+
+# Suggested --deploy-cmd value for a detected deploy script ("command|file"
+# from _SCAN_DEPLOY_SCRIPTS): scripts get the service key as their argument
+# when the project has more than one service; make/just targets run as is.
+# Usage: _setup_deploy_cmd_suggest command key service_count
+_setup_deploy_cmd_suggest() {
+  local cmd="$1" key="$2" count="${3:-1}"
+  if [[ "$cmd" == ./* ]] && (( count > 1 )); then
+    printf '%s %s' "$cmd" "$key"
+  else
+    printf '%s' "$cmd"
+  fi
+}
+
+# Notices for detected deploy scripts that weren't wired (non-interactive
+# --scan never wires them). Usage: _setup_note_deploy_scripts key...
+_setup_note_deploy_scripts() {
+  (( ${#_SCAN_DEPLOY_SCRIPTS[@]} > 0 )) || return 0
+  (( ${#_FLAG_DEPLOY_CMD[@]} > 0 )) && return 0
+  local first="" k n=0
+  for k in "$@"; do
+    _is_infra_service "$k" && continue
+    [[ -z "$first" ]] && first="$k"
+    n=$(( n + 1 ))
+  done
+  [[ -z "$first" ]] && return 0
+  local e cmd
+  for e in "${_SCAN_DEPLOY_SCRIPTS[@]}"; do
+    cmd=$(_setup_deploy_cmd_suggest "${e%%|*}" "$first" "$n")
+    _setup_notice "Found deploy script ${e#*|} — to deploy with it: muster setup --deploy-cmd ${first}=\"${cmd}\""
+  done
+}
+
+# Interactive: "Found deploy script X — use it for <svc>?" for each app
+# service; a yes is recorded like --deploy-cmd. Usage: _setup_offer_deploy_scripts svc...
+_setup_offer_deploy_scripts() {
+  local svc key n=0 e cmd opts title
+  for svc in "$@"; do _is_infra_service "$svc" || n=$(( n + 1 )); done
+  for svc in "$@"; do
+    _is_infra_service "$svc" && continue
+    key=$(_svc_to_key "$svc")
+    [[ -n "$(_setup_deploy_cmd_for "$svc" "$key")" ]] && continue
+    opts=()
+    for e in "${_SCAN_DEPLOY_SCRIPTS[@]}"; do
+      opts[${#opts[@]}]="Use $(_setup_deploy_cmd_suggest "${e%%|*}" "$key" "$n")"
+    done
+    opts[${#opts[@]}]="No, use the ${stack:-generated} template"
+    if (( ${#_SCAN_DEPLOY_SCRIPTS[@]} == 1 )); then
+      e="${_SCAN_DEPLOY_SCRIPTS[0]}"
+      title="Found deploy script ${e#*|} — use it for ${key}?"
+    else
+      title="Found deploy scripts — use one for ${key}?"
+    fi
+    _SETUP_CUR_SUMMARY=(
+      ""
+      "  ${DIM}deploy.sh runs your script from the project root; health, rollback${RESET}"
+      "  ${DIM}and logs still come from the ${stack:-stack} hooks.${RESET}"
+      ""
+    )
+    _setup_screen "$SETUP_TOTAL_STEPS" "Deploy script"
+    menu_select "$title" "${opts[@]}"
+    case "$MENU_RESULT" in
+      "Use "*)
+        cmd="${MENU_RESULT#Use }"
+        _FLAG_DEPLOY_CMD[${#_FLAG_DEPLOY_CMD[@]}]="${key}=${cmd}"
+        ;;
+    esac
+  done
+  return 0
+}
 
 # Start commands to store as "start" in muster.json after the commit:
 # parallel arrays of service key / command (filled where hooks are generated)
@@ -1302,6 +1437,17 @@ _setup_apply_starts() {
       'if .services[$s] != null then .services[$s].start = $c else . end' \
       "$tmp" > "${tmp}.2" && mv "${tmp}.2" "$tmp"
   done
+  # --deploy-cmd: "deploy_cmd", always (MUSTER_DEPLOY_CMD for deploy.sh)
+  i=0
+  while (( i < ${#_FLAG_DEPLOY_CMD[@]} )); do
+    spec="${_FLAG_DEPLOY_CMD[$i]}"
+    svc="${spec%%=*}"
+    i=$(( i + 1 ))
+    jq --arg s "$svc" --arg k "$(_svc_to_key "$svc")" --arg c "${spec#*=}" \
+      'if .services[$s] != null then .services[$s].deploy_cmd = $c
+       elif .services[$k] != null then .services[$k].deploy_cmd = $c else . end' \
+      "$tmp" > "${tmp}.2" && mv "${tmp}.2" "$tmp"
+  done
   if cmp -s "$tmp" "$cfg"; then
     rm -f "$tmp"
   else
@@ -1310,8 +1456,9 @@ _setup_apply_starts() {
   return 0
 }
 
-# --cmd on an existing project (no --scan / --services): set "start" in
-# place and re-approve the config. Usage: _setup_apply_cmds_in_place dir
+# --cmd / --deploy-cmd on an existing project (no --scan / --services): set
+# "start" / "deploy_cmd" in place (--deploy-cmd also writes the deploy.sh
+# wrapper) and re-approve the config. Usage: _setup_apply_cmds_in_place dir
 _setup_apply_cmds_in_place() {
   local project_path
   project_path=$(cd "${1:-.}" 2>/dev/null && pwd) || { err "No such directory: ${1}"; return 1; }
@@ -1319,28 +1466,57 @@ _setup_apply_cmds_in_place() {
   [[ -f "$cfg" ]] || cfg="${project_path}/deploy.json"
   [[ -f "$cfg" ]] || { err "No muster.json in ${project_path} — run muster setup first"; return 1; }
   _need_cmd jq || return 1
-  local i=0 spec svc
-  while (( i < ${#_FLAG_CMD[@]} )); do
-    spec="${_FLAG_CMD[$i]}"
+  local spec svc
+  # shellcheck disable=SC2034  # read by config_get / config_services
+  CONFIG_FILE="$cfg"
+  for spec in ${_FLAG_CMD[@]+"${_FLAG_CMD[@]}"} ${_FLAG_DEPLOY_CMD[@]+"${_FLAG_DEPLOY_CMD[@]}"}; do
     svc="${spec%%=*}"
-    i=$(( i + 1 ))
     if [[ "$(jq -r --arg s "$svc" '.services | has($s)' "$cfg")" != "true" ]]; then
-      _unknown_service "$svc" 2>/dev/null || err "Unknown service: ${svc}"
+      if declare -F _unknown_service >/dev/null 2>&1; then
+        _unknown_service "$svc" || true
+      else
+        err "Unknown service: ${svc}"
+      fi
       return 1
     fi
   done
+  # --deploy-cmd: deploy.sh becomes the wrapper that runs it. An edited
+  # deploy.sh is backed up first (fresh mode, only deploy.sh is staged).
+  if (( ${#_FLAG_DEPLOY_CMD[@]} > 0 )); then
+    source "$MUSTER_ROOT/lib/core/setup_txn.sh"
+    source "$MUSTER_ROOT/lib/core/engine.sh"
+    _SETUP_TXN_MODE="fresh"
+    _SETUP_NOTICES=()
+    _setup_txn_begin "$project_path" || return 1
+    cp "$cfg" "$_SETUP_TXN_CONFIG"
+    for spec in "${_FLAG_DEPLOY_CMD[@]}"; do
+      svc="${spec%%=*}"
+      mkdir -p "${_SETUP_TXN_MUSTER}/hooks/${svc}"
+      _setup_write_deploy_cmd_hook "${_SETUP_TXN_MUSTER}/hooks/${svc}" "$svc" \
+        "$(_engine_service_stack "$svc" "$project_path")"
+      _setup_deploy_cmd_strategy_notice "$svc" "$(jq -r --arg s "$svc" \
+        '.services[$s].strategy | if type == "object" then .type else . end // "rolling"' "$cfg")"
+    done
+    _setup_txn_commit || return 1
+  fi
   _SETUP_START_KEYS=()
   _SETUP_START_CMDS=()
   _setup_apply_starts "$project_path" || return 1
   source "$MUSTER_ROOT/lib/core/hook_security.sh"
   _hook_manifest_generate "$project_path"
-  i=0
-  while (( i < ${#_FLAG_CMD[@]} )); do
-    spec="${_FLAG_CMD[$i]}"
+  for spec in ${_FLAG_CMD[@]+"${_FLAG_CMD[@]}"}; do
     ok "${spec%%=*}: start command set to ${spec#*=}"
-    i=$(( i + 1 ))
   done
-  printf '  %bdeploy.sh and rollback.sh read it as $MUSTER_START_CMD.%b\n' "${DIM}" "${RESET}"
+  (( ${#_FLAG_CMD[@]} > 0 )) && \
+    printf '  %bdeploy.sh and rollback.sh read it as $MUSTER_START_CMD.%b\n' "${DIM}" "${RESET}"
+  for spec in ${_FLAG_DEPLOY_CMD[@]+"${_FLAG_DEPLOY_CMD[@]}"}; do
+    ok "${spec%%=*}: deploy command set to ${spec#*=}"
+  done
+  if (( ${#_FLAG_DEPLOY_CMD[@]} > 0 )); then
+    printf '  %bdeploy.sh runs it from the project root as $MUSTER_DEPLOY_CMD; health,%b\n' "${DIM}" "${RESET}"
+    printf '  %brollback and logs still use the stack hooks.%b\n' "${DIM}" "${RESET}"
+    _setup_print_notices
+  fi
   return 0
 }
 
@@ -1368,6 +1544,7 @@ cmd_setup() {
   _FLAG_GIT_PULL=()
   _FLAG_STRATEGY=()
   _FLAG_CMD=()
+  _FLAG_DEPLOY_CMD=()
   _SETUP_START_KEYS=()
   _SETUP_START_CMDS=()
   _SETUP_TXN_MODE="fresh"
@@ -1398,12 +1575,11 @@ cmd_setup() {
       --strategy)
         _FLAG_STRATEGY[${#_FLAG_STRATEGY[@]}]="$2"; shift 2 ;;
       --cmd)
-        if [[ "${2:-}" != *=* || -z "${2%%=*}" || -z "${2#*=}" ]]; then
-          err "--cmd needs svc=command (got \"${2:-}\")"
-          try_hint "muster setup --cmd web=\"python3 app.py\""
-          return 1
-        fi
+        _setup_check_cmd_spec --cmd "${2:-}" 'web="python3 app.py"' || return 1
         _FLAG_CMD[${#_FLAG_CMD[@]}]="$2"; shift 2 ;;
+      --deploy-cmd)
+        _setup_check_cmd_spec --deploy-cmd "${2:-}" 'api="./k8s-deploy.sh api"' || return 1
+        _FLAG_DEPLOY_CMD[${#_FLAG_DEPLOY_CMD[@]}]="$2"; shift 2 ;;
       --name|-n)
         flag_name="$2"; shift 2 ;;
       --namespace)
@@ -1437,6 +1613,10 @@ cmd_setup() {
         echo "  --cmd <spec>          Start command (dev/bare): svc=\"python3 app.py\""
         echo "                        (repeatable). Stored as \"start\" in muster.json;"
         echo "                        alone, it updates an existing project in place"
+        echo "  --deploy-cmd <spec>   Deploy with your own script: svc=\"./deploy.sh api\""
+        echo "                        (repeatable). Stored as \"deploy_cmd\"; deploy.sh"
+        echo "                        runs it from the project root, health/rollback/"
+        echo "                        logs stay the stack's. Alone, updates in place"
         echo "  --namespace <ns>      Kubernetes namespace (default: default)"
         echo "  --name, -n <name>     Project name (default: directory basename)"
         echo "  --force, -f           Start over: regenerate muster.json and hooks"
@@ -1472,6 +1652,7 @@ cmd_setup() {
         echo "  muster setup --scan --dry-run --json    Preview detected services as JSON"
         echo "  muster setup --update --strategy api=canary   Switch api to canary deploys"
         echo "  muster setup --cmd web=\"python3 app.py\"     Set web's start command"
+        echo "  muster setup --deploy-cmd api=\"make deploy\"   Deploy api with make deploy"
         return 0
         ;;
       *)
@@ -1496,8 +1677,9 @@ cmd_setup() {
     return $?
   fi
 
-  # --cmd on an existing project (no scan / service list): set it in place
-  if (( ${#_FLAG_CMD[@]} > 0 )) && [[ "$flag_scan" != "true" && -z "$flag_services" ]] && \
+  # --cmd / --deploy-cmd on an existing project (no scan / service list):
+  # set them in place
+  if (( ${#_FLAG_CMD[@]} + ${#_FLAG_DEPLOY_CMD[@]} > 0 )) && [[ "$flag_scan" != "true" && -z "$flag_services" ]] && \
      [[ -f "${flag_path:-.}/muster.json" || -f "${flag_path:-.}/deploy.json" ]] && [[ "$flag_force" != "true" ]]; then
     _setup_apply_cmds_in_place "${flag_path:-.}"
     return $?
@@ -2098,6 +2280,11 @@ cmd_setup() {
       fi
     fi
 
+    # Existing deploy scripts: offer each app service the choice
+    if [[ "$_hook_format" != "just" && "$stack" != "dev" ]] && (( ${#_SCAN_DEPLOY_SCRIPTS[@]} > 0 )); then
+      _setup_offer_deploy_scripts "${selected_services[@]}"
+    fi
+
     services_json+="}"
     deploy_order_json="${deploy_order_json%,}]"
 
@@ -2147,6 +2334,8 @@ cmd_setup() {
           "${_detected_k8s:-k8s/${svc}/}" \
           "$_k8s_ns_out" "${_svc_ports[$_si]:-8080}" \
           "$(scan_get_k8s_name "$svc")" "$_start_cmd_i"
+        [[ -n "$(_setup_deploy_cmd_for "$svc" "$key")" ]] && \
+          _setup_write_deploy_cmd_hook "$hook_dir" "$key" "$stack"
       fi
       _si=$((_si + 1))
     done

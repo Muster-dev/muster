@@ -102,6 +102,10 @@ would configure. Writes nothing. Accepts `--path`, `--stack`,
      "hooks_template": "compose", "source_files": ["docker-compose.yml", "api/Dockerfile"]}
   ],
   "deploy_order": ["redis", "api"],
+  "deploy_scripts": [
+    {"file": "k8s-deploy.sh", "command": "./k8s-deploy.sh",
+     "suggestion": "muster setup --deploy-cmd api=\"./k8s-deploy.sh\""}
+  ],
   "warnings": []
 }
 ```
@@ -120,6 +124,12 @@ would configure. Writes nothing. Accepts `--path`, `--stack`,
   in files but not as a deployment in the scanned cluster.
 - `warnings`: scanner messages (cluster unreachable, …), "Config already
   exists" (setup would need `--force`), "No services detected".
+- `deploy_scripts`: deploy scripts the project already has (`deploy.sh`,
+  `*-deploy.sh`, `deploy/*.sh`, `scripts/deploy.sh`, a Makefile `deploy:`
+  target → `make deploy`, a justfile `deploy` recipe → `just deploy`), with
+  the `--deploy-cmd` line that would wire one to the first app service.
+  Suggestions only: setup never uses them without `--deploy-cmd` (or a yes in
+  the interactive wizard). Empty array when none.
 
 ## status --json
 
