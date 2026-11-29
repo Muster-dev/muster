@@ -272,7 +272,7 @@ muster cloud connect --name prod-1 --project /opt/shop --service --yes
 1. It installs muster-agent if it's missing, or updates it if it's too old to pair (older than v0.4.0). The installer is `curl -fsSL https://getmuster.dev/fleet-cloud/install.sh | bash -s -- --agent --yes`. On a TTY it asks first; without one, pass `--yes`.
 2. It picks the project directory: `--project`, or the current directory if it has a `muster.json`. Otherwise it asks on a TTY, or pairs with no project.
 3. It runs `muster-agent pair [--name] [--project] [--relay]`. The agent prints a short code and a QR code. Approve at `cloud.getmuster.dev/pair`, for example by scanning the QR with your phone.
-4. It offers to install the agent as a background service: `sudo muster-agent install-service` (systemd or launchd), or `--user-service` for a per-user service without sudo. Use `--no-service` to skip it.
-5. If a service was installed, it checks the connection with `muster-agent status --connected` for up to 15 seconds.
+4. It offers to install the agent as a background service: `sudo muster-agent install-service` (systemd or launchd), or `--user-service` for a per-user service without sudo. Use `--no-service` to skip it. Without systemd or launchd (containers, minimal VMs), or when the service install fails, it starts `muster-agent run` in the background instead (`nohup`, PID in `~/.muster/muster-agent.pid`, log in `~/.muster/muster-agent.log`) and says how to keep it running across reboots.
+5. It checks the connection with `muster-agent status --connected` (up to 15 seconds when it started the agent) and only says the server shows up under Servers once the agent is connected; otherwise it says the server is offline and how to start the agent.
 
 `muster cloud login --qr` also prints a QR code of the login URL when `qrencode` is installed. `qrencode` is optional: without it, muster skips the QR.
