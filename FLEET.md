@@ -45,8 +45,8 @@ muster fleet deploy --dry-run     # preview without executing
 | `muster fleet init` | Create fleet config directory |
 | `muster fleet add <name> user@host` | Add a machine |
 | `muster fleet remove <name>` | Remove a machine |
-| `muster fleet group <name> <machines...>` | Create a machine group |
-| `muster fleet ungroup <name>` | Remove a group |
+| `muster fleet group <name> <machines...>` | Create a machine group (or add to one; a server belongs to one group) |
+| `muster fleet ungroup <name>` | Remove a group (its servers are kept) |
 | `muster fleet list` | Show all machines and groups |
 | `muster fleet test [target]` | Test SSH connectivity |
 | `muster fleet deploy [target]` | Deploy to machines |
