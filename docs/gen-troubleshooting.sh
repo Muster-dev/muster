@@ -41,7 +41,10 @@ When a deploy, rollback or health check fails, muster matches the log, the exit
 code and your environment against the rules below. It works offline, with no AI.
 You see the result as **Likely cause / Try** above the recovery menu. When a rule
 has a fix, the menu also gets a **Fix: …** entry. A fix only runs after you pick
-it or confirm it.
+it or confirm it. A fix that edits `muster.json` re-approves it on this machine
+(`muster hooks approve`) when it was approved right before the fix, so the next
+deploy doesn't stop on muster's own change. Edits you haven't approved still
+need approval.
 
 ```bash
 muster explain                 # why did the last deploy fail?

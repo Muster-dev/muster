@@ -105,6 +105,8 @@ muster explain --fix      # explain, then offer the fix
 muster explain --json     # for muster-tui and scripts
 ```
 
+A built-in fix that edits `muster.json` (raise `deploy_timeout`, reorder `deploy_order`, fix `health.port`) re-approves `muster.json` on this machine afterwards, but only when it was approved right before the fix. muster prints one line when it does. A hand edit that wasn't approved still has to be approved.
+
 Failed health checks get the same treatment. muster probes the check and reports a wrong port (pointing at the port the service is actually listening on), nothing listening, a timeout, HTTP 5xx or HTTP 4xx.
 
 ### Stop on failure and resume

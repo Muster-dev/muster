@@ -694,6 +694,35 @@ _hook_manifest_approve() {
   _hook_trust_save_all "$project_dir" "$service"
 }
 
+# Re-approve one manifest entry (e.g. _config/muster.json) from the file on
+# disk, leaving every other entry as it was. For changes muster made itself
+# (a built-in fix the user confirmed); callers must check the entry was
+# approved right before the change, so an unapproved edit isn't laundered.
+# Args: project_dir key file
+# Returns: 0 re-approved, 1 not possible (no manifest, bad signature, no jq)
+_hook_manifest_approve_key() {
+  local project_dir="$1" key="$2" file="$3"
+  _hook_trust_resolve "$project_dir"
+  local manifest_file="${_HOOK_TRUST_DIR}/hooks.manifest"
+  [[ -f "$manifest_file" && -f "$file" ]] || return 1
+  has_cmd jq || return 1
+  _hook_manifest_verify_sig "$manifest_file"
+  [[ $? -eq 1 ]] && return 1
+
+  local sha size ts tmp="${manifest_file}.tmp.$$"
+  sha=$(shasum -a 256 "$file" 2>/dev/null | cut -d' ' -f1)
+  [[ -n "$sha" ]] || return 1
+  size=$(wc -c < "$file" | tr -d ' ')
+  ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+  jq --arg k "$key" --arg sha "$sha" --arg ts "$ts" --argjson sz "$size" \
+    '.[$k] = {"sha256": $sha, "generated_at": $ts, "size": $sz}' \
+    "$manifest_file" > "$tmp" 2>/dev/null && mv "$tmp" "$manifest_file" || { rm -f "$tmp"; return 1; }
+  chmod 600 "$manifest_file"
+  _hook_manifest_sign "$manifest_file"
+  _hook_trust_save_copy "$project_dir" "$key" "$file"
+  return 0
+}
+
 # Verify all hooks, output results
 # Args: project_dir
 # Returns: 0=all ok, 1=issues found
