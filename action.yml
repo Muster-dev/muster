@@ -39,7 +39,7 @@ inputs:
     required: false
     default: "."
   version:
-    description: "muster version to install (e.g. 0.7.3 or latest). Empty = the version of this action's ref"
+    description: "muster version to install (e.g. 0.8.0 or latest). Empty = the version of this action's ref"
     required: false
     default: ""
   version-sha256:

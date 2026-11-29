@@ -108,7 +108,7 @@ Base URL: `MUSTER_CLOUD_API`, else the global setting `cloud.api_url`, else
 
 ```
 Authorization: Bearer <CLI token>   # mst_cli_… from muster cloud login, or MUSTER_CLOUD_TOKEN
-X-Muster-Client: muster-cli/0.7.3 (macOS; bash 3.2)
+X-Muster-Client: muster-cli/0.8.0 (macos; bash 3.2)
 Content-Type: application/json      # requests with a body
 ```
 

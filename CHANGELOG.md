@@ -5,7 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-28
+
 ### Added
+- Blue-green and canary rollouts on plain Kubernetes Deployments, with nothing to install in the cluster: per-service `"strategy"`, `muster rollout status [--watch]`, `muster promote [--to N|--full]`, `muster abort`, gates (pod stability + `health.sh`), version/image/revision on `status --json` and deploy events, `muster setup --strategy svc=canary`. See docs/rollouts.md.
+- `muster insights [svc]`: per-phase deploy timing (preflight, git pull, build, pod wait, health, rollout), trends, MTTR and ranked speed-up suggestions with estimated time saved; `--fix` applies safe fixes. Also shown in doctor (Performance), the dashboard Next step and after an unusually slow deploy. See docs/insights.md.
+- `muster ask --provider anthropic|openai|openai-compatible|ollama`: bring your own AI. Same tools, approvals and redaction as the hosted assistant, no Fleet Cloud login; keys from the environment or the system keychain (`muster settings --global ai.api_key set`), `ai.provider` makes it the default. Ollama runs fully offline.
+- `muster ask --server <name>`: ask about a fleet server from anywhere (tools run on that server).
+- Full MCP server (`bin/muster-mcp`, MCP 2026-07-28 plus the initialize handshake): 30 tools with schemas and annotations, resources, prompts, progress and cancellation; read-only by default, actions only with `--allow-actions`. `muster mcp install claude|claude-desktop|cursor|vscode`, `muster mcp doctor`. See docs/mcp.md.
+- Deploy activity reporting to Fleet Cloud when signed in (no logs, env values or hook data; IPs and paths masked). Opt out with `muster settings --global cloud.activity off`, `"cloud": {"activity": false}` or `MUSTER_CLOUD_ACTIVITY=0`. `muster cloud activity` and `muster cloud notify test` (Muster Pro alerts). See docs/cloud-activity.md.
+- `muster fleet test --json`, `muster fleet logs <server> <svc>`, `muster fleet restart <server> [svcs]`, `muster fleet history <server>`.
+- `muster completion bash|zsh|fish` (commands, flags, services, fleet servers, envs) and `muster help <command>`.
 - GitHub Action: `uses: Muster-dev/muster@v0` deploys, rolls back, restarts or checks services (locally, over SSH with `ssh-key` + `known-hosts`, or through Fleet Cloud with `cloud-token`). Grouped logs per service, a job summary table with the likely cause of failures, `::error` annotations, and outputs (`result`, `deployed`, `failed`, `summary-json`, `duration`).
 - `muster ci init github|gitlab` writes a deploy workflow for the project (dry run on pull requests, deploy on main, environment + concurrency); `muster ci env` lists the secrets it needs; `muster ci run` is the CI engine for any CI system.
 - Releases publish `muster-X.Y.Z.tar.gz` and `checksums.txt`.
@@ -19,11 +29,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Installer: optional `muster-crypt` (prompt, or `MUSTER_WITH_CRYPT=1`), pinned and checksum-verified.
 
 ### Changed
+- **MCP (breaking):** the old `muster_*` tools (`muster_list_services`, `muster_deploy`, `muster_write_hook`, `muster_set_credential`, …) are replaced by the new tool set (`project_info`, `status`, `deploy`, `logs`, `history`, `hooks_status`, …). The server no longer writes hooks or credentials; deploys go through hook approvals and default to a dry run. Re-run `muster mcp install <client>`.
+- `muster --help` is grouped by task; every error suggests the closest command, flag, service or server and prints a `Try:` line; one symbol set everywhere (✓ ✗ › •); a missing tool prints one install line.
+- Startup is about 25× faster (one `shasum -c` for the integrity check).
+- Fleet Cloud requests identify the client (`X-Muster-Client: muster-cli/<version> (<os>; bash <x.y>)`); an outdated muster gets "too old for Fleet Cloud — run muster update".
+- `MUSTER_DEPLOY_TIMEOUT` is exported to every stack's hooks when `deploy_timeout` is set (was Kubernetes only).
+- Fleet commands refuse unknown servers and groups instead of acting on them.
 - On CI without a TTY: colours are off unless `FORCE_COLOR` is set, failed hooks and health checks produce GitHub annotations (`MUSTER_GITHUB_ANNOTATIONS=off` to disable), and SSH host keys are checked strictly (`MUSTER_SSH_HOSTKEY_CHECK=yes`; set `accept-new` to opt out).
 - Service credentials are read from `MUSTER_CRED_<KEY>` when set, before the keychain or a prompt.
 - Global flags (`-q`, `--verbose`, …) after `--` are passed through to the wrapped command instead of being consumed by muster.
 
 ### Fixed
+- `muster fleet deploy --parallel` (and `--sequential`/`--rolling`) crashed with `_cfg_strategy: unbound variable`.
+- `muster fleet group` / `ungroup` did nothing with the `~/.muster/fleets/` layout. A group is now a fleet: `fleet group` moves the servers into it (a server belongs to one group at a time).
+- "Approve and deploy", `--yes` and `MUSTER_APPROVE_HOOKS=1` could approve a hook that `muster hooks approve` refuses as dangerous; every approval path now applies the same dangerous-command check (`MUSTER_HOOK_UNSAFE=1` still bypasses it). A line matching several patterns is reported once.
+- `muster explain` with no recorded failure no longer calls the newest successful deploy "deploy failed": it says there's nothing to explain (`--json`: `reason: "no_failure"`).
+- `muster setup --scan` listed each Kubernetes Deployment twice (manifest name and cluster name); they are merged.
+- The canary pause menu listed "Promote to 100%" twice when the next step was 100%.
+- Parallel `muster flag set` calls (for example from MCP) could lose writes; the env store is now locked around changes.
+- `muster settings --global` could crash; doctor's summary and several no-project hints were wrong.
+- Build-context detection no longer loops forever when a service has no source directory.
+- The integrity-check failure message respects `NO_COLOR` and non-TTY stderr.
 - A deploy without a TTY could hang on a password prompt reading an open stdin (SSH password auth). Prompts now refuse to read without a TTY, hooks get `/dev/null` as stdin, and `fleet add`, `fleet setup-user` and `fleet skill configure` no longer read stdin without a terminal.
 - The credential prompt read from the key list instead of the terminal when a service needed more than one credential.
 
