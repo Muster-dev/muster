@@ -94,14 +94,32 @@ cmd_explain() {
         svc="$target"
       fi
       # Recorded failure (deploy/rollback/health) from this machine
+      local recorded=false
       if [[ -f "${logs}/.last_failure" ]]; then
         local _ts _svc _act _rc _log _hid
         IFS='|' read -r _ts _svc _act _rc _log _hid < "${logs}/.last_failure"
         if [[ -z "$svc" || "$svc" == "$_svc" ]]; then
-          svc="$_svc" action="$_act" when="$_ts" recorded_hint="$_hid"
-          [[ -z "$rc" ]] && rc="$_rc"
-          [[ -f "$_log" ]] && log_file="$_log"
+          # With no service named, a failure fixed by a later successful
+          # deploy is no longer something to explain
+          if [[ -n "$svc" || ! "$_ts" =~ ^[0-9]+$ ]] \
+            || (( $(_next_step_last_ok "${logs}/deploy-events.log" "$_svc") < _ts )); then
+            svc="$_svc" action="$_act" when="$_ts" recorded_hint="$_hid" recorded=true
+            [[ -z "$rc" ]] && rc="$_rc"
+            [[ -f "$_log" ]] && log_file="$_log"
+          fi
         fi
+      fi
+      # No service named and no unresolved failure: nothing to explain
+      if [[ "$mode" == "last" && "$recorded" != "true" ]]; then
+        if [[ "$json" == "true" ]]; then
+          printf '{"service":"","matched":false,"reason":"no_failure","hint":null,"hints":[]}\n'
+          return 0
+        fi
+        echo ""
+        info "Nothing to explain — no failed deploy is recorded in this project."
+        next_hints "muster explain <service>" "explain a service's newest log" \
+          "muster history" "recent deploys and rollbacks"
+        return 0
       fi
       # Otherwise: newest log for the service (or any service)
       if [[ -z "$log_file" && "$action" != "health" ]]; then
@@ -154,6 +172,8 @@ cmd_explain() {
   if [[ -n "$svc" ]]; then
     local what="${action:-deploy} failed"
     [[ "$action" == "health" ]] && what="health check failed"
+    # Not a recorded failure: just the newest log of the named service
+    [[ "${recorded:-}" == "false" ]] && what="newest ${action:-deploy} log"
     head="${head} ${BOLD}${svc}${RESET} — ${what}"
     [[ -n "$when" ]] && head="${head} $(_next_step_ago "$when")"
     [[ -n "$rc" && "$rc" != "0" ]] && head="${head} (exit ${rc})"

@@ -23,6 +23,9 @@ CI drive muster through these commands; this page is the contract. Tests:
   <name> --scope read|deploy|admin`). Read-only commands need `read`;
   commands that change something need `deploy`. Commands launched directly
   by muster-agent (Fleet Cloud) may run read-only commands without a token.
+  Exceptions that never check `MUSTER_TOKEN` (local, read-only or
+  developer/CI commands): `explain --json`, `verify --json`, and
+  `env …`/`flag …` `--json` (see [env and flags](#env-and-flags)).
 - **Strings** are escaped for tabs, quotes, backslashes and control
   characters; ESC is kept as `\u001b`, `\r` is dropped from log lines.
 - **Forward compatibility:** new fields may be added at any time; ignore
@@ -63,7 +66,8 @@ CI drive muster through these commands; this page is the contract. Tests:
 | `cloud notify test --json` | deploy | document |
 | `group list --json`, `group status <group> --json` | read | document |
 | `projects --json` | read | document |
-| `verify --json` | — | document |
+| `explain --json [service \| --log FILE]` | none (local) | document |
+| `verify --json [--quick]` | none (local) | document |
 | `env list\|get\|diff\|history\|check --json`, `flag list\|get\|set --json` | none (local) | document / array |
 
 ---
@@ -833,7 +837,13 @@ events, `done` (`status`, `rollout_state`) and the usual rollback `summary`.
 - `group list --json`: `{"<group>": {"name", "project_count"}}`
 - `group status <group> --json`: `{"group", "projects": [{"name", "type", "status"}]}`
 - `projects --json`: registered projects; `projects --prune --json`: `{"pruned": N}`
-- `verify --json`: `{"result": "pass"|"fail"|"no_manifest", "mode": "quick"|"full", …}`
+- `verify --json`: `{"result": "pass"|"fail"|"no_manifest", "mode": "quick"|"full", …}` — not token-gated.
+- `explain --json [service | --log FILE]` (not token-gated, exit 0):
+  `{"service","action","exit_code","log","when","matched","hint","hints":[…]}` — `hint` is the
+  [hint](#hint) object or `null`. With nothing to explain the document is
+  `{"service","matched":false,"reason","hint":null,"hints":[]}`, where `reason` is `no_failure`
+  (no service named and no failed deploy recorded, or the last one was followed by a successful
+  deploy) or `no_logs` (the named service has no logs).
 
 ## Not in the API yet
 
