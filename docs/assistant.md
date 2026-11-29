@@ -105,7 +105,7 @@ muster settings --global ai.provider off           # back to the hosted assistan
 
 ### Keys
 
-muster looks for a key in this order: `MUSTER_AI_API_KEY`, then the provider's own variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), then the stored key. `ai.api_key set` stores it in the system keychain (macOS Keychain, or `secret-tool` on Linux). On a machine without a keychain it goes in `~/.muster/tokens/ai.json` (mode 0600). It is never written to `settings.json`, never passed on a command line (it reaches `curl` through a 0600 header file, and reaches the keychain on stdin), and never printed or logged. muster refuses to send a key over plain `http://` to anything other than localhost.
+muster looks for a key in this order: `MUSTER_AI_API_KEY`, then the provider's own variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), then the stored key. `ai.api_key set` stores it in the system keychain (macOS Keychain, or `secret-tool` on Linux). On a machine without a keychain it goes in `~/.muster/tokens/ai.json` (mode 0600); set `MUSTER_AI_NO_KEYCHAIN=1` (or `MUSTER_CLOUD_NO_KEYCHAIN=1`) to use that file even when a keychain exists. It is never written to `settings.json`, never passed on a command line (it reaches `curl` through a 0600 header file, and reaches the keychain on stdin), and never printed or logged. muster refuses to send a key over plain `http://` to anything other than localhost.
 
 ### Privacy
 

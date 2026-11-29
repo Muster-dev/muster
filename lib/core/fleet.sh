@@ -394,11 +394,59 @@ fleet_remove_machine() {
   fi
 }
 
+# Move a fleet project (machine) into <fleet>/<group>, keeping its hooks.
+_fleet_move_project() {
+  local name="$1" to_fleet="$2" to_group="$3"
+  fleet_cfg_find_project "$name" 2>/dev/null || return 1
+  local from_fleet="$_FP_FLEET" from_group="$_FP_GROUP"
+  [[ "$from_fleet" == "$to_fleet" && "$from_group" == "$to_group" ]] && return 0
+  local src dst
+  src="$(fleet_cfg_project_dir "$from_fleet" "$from_group" "$name")"
+  dst="$(fleet_cfg_project_dir "$to_fleet" "$to_group" "$name")"
+  [[ -e "$dst" ]] && return 1
+  mv "$src" "$dst" || return 1
+  local cfg tmp
+  cfg="$(fleet_cfg_group_dir "$from_fleet" "$from_group")/group.json"
+  if [[ -f "$cfg" ]]; then
+    tmp="${cfg}.tmp"
+    jq --arg p "$name" '.deploy_order = [(.deploy_order // [])[] | select(. != $p)]' \
+      "$cfg" > "$tmp" && mv "$tmp" "$cfg"
+  fi
+  cfg="$(fleet_cfg_group_dir "$to_fleet" "$to_group")/group.json"
+  if [[ -f "$cfg" ]]; then
+    tmp="${cfg}.tmp"
+    jq --arg p "$name" '.deploy_order = ((.deploy_order // []) - [$p]) + [$p]' \
+      "$cfg" > "$tmp" && mv "$tmp" "$cfg"
+  fi
+}
+
 fleet_set_group() {
   local group_name="$1"
   shift
-  # In new structure, groups are fleets. This is legacy compat.
   fleets_ensure_dir
+  if fleet_cfg_has_any 2>/dev/null; then
+    # Directory layout: a group is a fleet (~/.muster/fleets/<group>/default/<machine>).
+    # Machines are moved into it, so a machine belongs to one group at a time.
+    if [[ ! -f "$(fleet_dir "$group_name")/fleet.json" ]]; then
+      fleet_cfg_create "$group_name" || return 1
+    fi
+    local _grp
+    _grp=$(fleet_cfg_groups "$group_name" | head -1)
+    if [[ -z "$_grp" ]]; then
+      fleet_cfg_group_create "$group_name" "default" || return 1
+      _grp="default"
+    fi
+    local _m _moved=""
+    for _m in "$@"; do
+      if ! _fleet_move_project "$_m" "$group_name" "$_grp"; then
+        err "Could not move '${_m}' into group '${group_name}'"
+        return 1
+      fi
+      _moved="${_moved:+${_moved}, }${_m}"
+    done
+    ok "Group '${group_name}' updated (${_moved})"
+    return 0
+  fi
   if [[ -n "$FLEET_CONFIG_FILE" && "$FLEET_CONFIG_FILE" != "__fleet_dirs__" && -f "$FLEET_CONFIG_FILE" ]]; then
     local machines_json="[]"
     while [[ $# -gt 0 ]]; do
@@ -409,12 +457,59 @@ fleet_set_group() {
     jq --arg g "$group_name" --argjson m "$machines_json" \
       '.groups[$g] = $m' "$FLEET_CONFIG_FILE" > "$tmp" && mv "$tmp" "$FLEET_CONFIG_FILE"
     ok "Group '${group_name}' updated"
+    return 0
   fi
+  err "No fleet configured"
+  try_hint "muster fleet init"
+  return 1
 }
 
 fleet_remove_group() {
   local group_name="$1"
   fleets_ensure_dir
+  if fleet_cfg_has_any 2>/dev/null; then
+    if [[ ! -f "$(fleet_dir "$group_name")/fleet.json" ]]; then
+      err "Group '${group_name}' not found"
+      try_hint "muster fleet list"
+      return 1
+    fi
+    # Keep the machines: move them to another fleet (or a new "default" one).
+    local _dest="" _f
+    for _f in $(fleets_list); do
+      [[ "$_f" != "$group_name" ]] && { _dest="$_f"; break; }
+    done
+    local _members="" _g _p
+    for _g in $(fleet_cfg_groups "$group_name"); do
+      for _p in $(fleet_cfg_group_projects "$group_name" "$_g"); do
+        _members="${_members} ${_p}"
+      done
+    done
+    if [[ -n "$_members" ]]; then
+      if [[ -z "$_dest" ]]; then
+        if [[ "$group_name" == "default" ]]; then
+          err "Group 'default' is the only group; its servers have nowhere to go"
+          return 1
+        fi
+        fleet_cfg_create "default" || return 1
+        _dest="default"
+      fi
+      local _dgrp
+      _dgrp=$(fleet_cfg_groups "$_dest" | head -1)
+      if [[ -z "$_dgrp" ]]; then
+        fleet_cfg_group_create "$_dest" "default" || return 1
+        _dgrp="default"
+      fi
+      for _p in $_members; do
+        _fleet_move_project "$_p" "$_dest" "$_dgrp" || {
+          err "Could not move '${_p}' out of group '${group_name}'"
+          return 1
+        }
+      done
+    fi
+    fleet_cfg_delete "$group_name" || return 1
+    ok "Removed group '${group_name}'"
+    return 0
+  fi
   if [[ -n "$FLEET_CONFIG_FILE" && "$FLEET_CONFIG_FILE" != "__fleet_dirs__" && -f "$FLEET_CONFIG_FILE" ]]; then
     local tmp="${FLEET_CONFIG_FILE}.tmp"
     jq --arg g "$group_name" '
@@ -422,7 +517,10 @@ fleet_remove_group() {
       .deploy_order = [.deploy_order[] | select(. != $g)]
     ' "$FLEET_CONFIG_FILE" > "$tmp" && mv "$tmp" "$FLEET_CONFIG_FILE"
     ok "Removed group '${group_name}'"
+    return 0
   fi
+  err "No fleet configured"
+  return 1
 }
 
 # ── SSH execution ──

@@ -162,7 +162,7 @@ _fleet_cmd_help() {
   echo "  remove <name>                 Remove a server (+ stored token)"
   echo "  pair <name> --token <token>   Manually pair a muster-mode server"
   echo "  group <name> <s1> [s2...]     Create or update a server group"
-  echo "  ungroup <name>                Remove a group"
+  echo "  ungroup <name>                Remove a group (servers are kept)"
   echo ""
   echo "Info:"
   echo "  list [--json]                 Show servers, groups, status"

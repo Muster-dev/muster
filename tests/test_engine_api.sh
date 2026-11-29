@@ -258,4 +258,14 @@ rm -f remotes.json
 out=$(PATH="$(_path_without muster-tunnel "$TMP/shadow")" "$M" cloud status --json 2>/dev/null)
 _test_eq "cloud status" "false|false|false" "$(printf '%s' "$out" | jq -r '"\(.logged_in)|\(.relay_reachable)|\(.tunnel_installed)"')"
 
+
+# ── explain --json / verify --json (local, not token-gated) ──
+echo "  explain --json / verify --json"
+rm -f .muster/logs/.last_failure
+out=$(MUSTER_TOKEN="" "$M" explain --json 2>/dev/null) && rc=0 || rc=$?
+_test_eq "explain --json without a recorded failure" "0|no_failure|false|null|0" \
+  "$rc|$(printf '%s' "$out" | jq -r '"\(.reason)|\(.matched)|\(.hint)|\(.hints | length)"')"
+out=$(MUSTER_TOKEN="" "$M" verify --json 2>/dev/null) && rc=0 || rc=$?
+_test "verify --json needs no token" bash -c 'printf "%s" "$1" | jq -e ".result" >/dev/null' _ "$out"
+
 _test_summary

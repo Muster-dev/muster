@@ -517,8 +517,6 @@ _hooks_cmd_approve() {
     return 1
   fi
 
-  # Scan for dangerous commands before approving
-  local danger_found=false
   local _target_svcs=()
   local svc_dir
   for svc_dir in "${hooks_dir}"/*/; do
@@ -528,19 +526,12 @@ _hooks_cmd_approve() {
     [[ "$svc" == "logs" || "$svc" == "pids" ]] && continue
     [[ -n "$service" && "$svc" != "$service" ]] && continue
     _target_svcs[${#_target_svcs[@]}]="$svc"
-
-    local hook_file
-    for hook_file in "${svc_dir}"*.sh; do
-      [[ ! -f "$hook_file" ]] && continue
-      if ! _hook_scan_dangerous "$hook_file"; then
-        danger_found=true
-      fi
-    done
   done
 
-  if [[ "$danger_found" == "true" ]]; then
-    err "Cannot approve — dangerous commands found"
-    printf '  %bFix the hooks first, or set MUSTER_HOOK_UNSAFE=1 to bypass%b\n' "${DIM}" "${RESET}"
+  # Scan for dangerous commands before approving (same policy as the
+  # deploy/rollback approval gate)
+  if ! _hook_scan_dangerous_services "$project_dir" ${service:+"$service"}; then
+    _hook_dangerous_refusal
     return 1
   fi
 

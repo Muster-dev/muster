@@ -667,6 +667,11 @@ _deploy_main() {
         echo "  muster deploy api --strategy canary   Canary this deploy"
         echo "  muster deploy api --no-wait --json    Start a rollout from CI, promote later"
         echo "  muster deploy fleet prod   Deploy a project group (= muster group deploy)"
+        echo ""
+        echo "Environment:"
+        echo "  MUSTER_DEPLOY_USER   Deployer name for locks and history (default:"
+        echo "                       settings deploy_name, then git user.name, whoami)"
+        echo "  MUSTER_APPROVE_HOOKS=1   Same as --yes"
         return 0
         ;;
       --dry-run) dry_run=true; shift ;;

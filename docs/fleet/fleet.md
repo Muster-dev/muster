@@ -388,7 +388,8 @@ muster-agent run
 # On the remote, as the agent's user: approve the project's hooks
 cd /opt/myapp && muster hooks approve
 
-# On your laptop: log in (device flow; token goes to the keychain)
+# On your laptop: log in (device flow; token goes to the keychain, or to
+# ~/.muster/tokens/cloud.json (0600) without one or with MUSTER_CLOUD_NO_KEYCHAIN=1)
 muster cloud login
 
 # Add a cloud machine to your fleet (agent name after the @)

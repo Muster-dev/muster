@@ -240,4 +240,46 @@ EOF
   _test_file_exists "setup completes after declining the docker install" "${PROJ_INT3}/muster.json"
 fi
 
+
+# ────────────────────────────────────────
+echo ""
+echo "  Setup --scan — k8s manifests + live cluster: one service per Deployment"
+# ────────────────────────────────────────
+
+_mock_kube_cluster
+PROJ="${TMPDIR}/k8s-dupes"
+mkdir -p "${PROJ}/k8s"
+for _s in api web worker; do
+  cat > "${PROJ}/k8s/${_s}.yaml" << EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: acme-${_s}
+  namespace: acme
+spec:
+  template:
+    spec:
+      containers:
+        - name: ${_s}
+          image: acme/${_s}:1
+          ports:
+            - containerPort: 8080
+EOF
+  _kube_seed_deployment "acme-${_s}" acme "acme/${_s}:1" 1
+done
+# A live readiness probe outranks the manifest's containerPort
+_kube_get deployment acme-web acme \
+  | jq -c '.spec.template.spec.containers[0].readinessProbe = {httpGet: {path: "/ready", port: 9000}}' \
+  | kubectl apply -n acme -f - >/dev/null
+
+_out=$(cd "$PROJ" && "$MUSTER_ROOT/bin/muster" --no-verify setup --scan --namespace acme 2>&1)
+_test_eq "3 Deployments give 3 services" "api,web,worker" \
+  "$(jq -r '.services | keys | join(",")' "${PROJ}/muster.json")"
+_test_eq "services keep their k8s deployment names" "acme-api,acme-web,acme-worker" \
+  "$(jq -r '[.services[].k8s.deployment] | join(",")' "${PROJ}/muster.json")"
+_test_eq "manifest containerPort replaces the rollout-status fallback" "tcp|8080" \
+  "$(jq -r '.services.api.health | "\(.type)|\(.port)"' "${PROJ}/muster.json")"
+_test_eq "live probe wins over the manifest" "http|/ready|9000" \
+  "$(jq -r '.services.web.health | "\(.type)|\(.endpoint)|\(.port)"' "${PROJ}/muster.json")"
+
 _test_summary

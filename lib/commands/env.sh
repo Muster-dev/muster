@@ -43,6 +43,7 @@ Related:
 
 MUSTER_ENV picks the env (default: env.default_env in muster.json, else local).
 CI: set MUSTER_ENV_KEY to a key from `muster env keygen --ci NAME`.
+Keys live in ~/.muster/env-keys (0600); MUSTER_ENV_KEY_DIR moves them.
 EOF
 }
 

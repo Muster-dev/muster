@@ -526,7 +526,12 @@ _ro_menu() {
   local label_next="$1"
   echo ""
   if [[ "$_RO_TYPE" == "canary" ]]; then
-    menu_select "Rollout paused. What now?" "$label_next" "Promote to 100%" "Abort (restore $(_ro_st stable_version))" "Keep paused (decide later)"
+    if [[ "$label_next" == "Promote to 100%" ]]; then
+      # The next step is already 100%: offer it once
+      menu_select "Rollout paused. What now?" "$label_next" "Abort (restore $(_ro_st stable_version))" "Keep paused (decide later)"
+    else
+      menu_select "Rollout paused. What now?" "$label_next" "Promote to 100%" "Abort (restore $(_ro_st stable_version))" "Keep paused (decide later)"
+    fi
   else
     menu_select "Preview is up. What now?" "Promote (switch traffic)" "Abort (keep $(_ro_st stable_version))" "Keep preview (decide later)"
   fi

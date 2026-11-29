@@ -180,7 +180,32 @@ _test_contains "explain suggests a close service name" "Did you mean: api?" "$_o
 
 rm -f "${PROJ:?}/.muster/logs/"*.log "${PROJ:?}/.muster/logs/.last_failure"
 _out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1)
-_test_contains "explain with nothing to explain is friendly" "Nothing to explain yet" "$_out"
+_test_contains "explain with nothing to explain is friendly" "Nothing to explain" "$_out"
+
+# Logs exist but no failure is recorded (e.g. the last deploy succeeded)
+cp "$FIX/normal__k8s.log" "$PROJ/.muster/logs/api-deploy-20260102-120000.log"
+_rc=0
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || _rc=$?
+_test_eq "explain with no recorded failure exits 0" "0" "$_rc"
+_test_contains "explain with no recorded failure says so" "Nothing to explain" "$_out"
+_test_not_contains "explain with no recorded failure never says failed" "deploy failed" "$_out"
+_test_contains "explain with no recorded failure offers Next" "Next:" "$_out"
+_json=$(cd "$PROJ" && "$MUSTER_BIN" explain --json </dev/null 2>/dev/null)
+_test_eq "--json reason no_failure" "no_failure" "$(jq -r .reason <<< "$_json")"
+_test_eq "--json no_failure matched false" "false" "$(jq -r .matched <<< "$_json")"
+_test_eq "--json no_failure hints empty" "0" "$(jq '.hints | length' <<< "$_json")"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain api </dev/null 2>&1) || true
+_test_contains "explain <svc> without a failure explains the newest log" "newest deploy log" "$_out"
+_test_not_contains "explain <svc> without a failure never says failed" "deploy failed" "$_out"
+
+# A recorded failure fixed by a later successful deploy
+printf '%s|api|deploy|1|%s|port_in_use\n' "$(( $(date +%s) - 3600 ))" "$PROJ/.muster/logs/api-deploy-20260102-120000.log" > "$PROJ/.muster/logs/.last_failure"
+printf '{"ts":"%s","service":"api","action":"deploy","status":"ok","commit":""}\n' "$(date '+%Y-%m-%d %H:%M:%S')" > "$PROJ/.muster/logs/deploy-events.log"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || true
+_test_contains "explain skips a failure fixed by a later deploy" "Nothing to explain" "$_out"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain api </dev/null 2>&1) || true
+_test_contains "explain <svc> still explains its recorded failure" "deploy failed" "$_out"
+rm -f "${PROJ:?}/.muster/logs/"*.log "${PROJ:?}/.muster/logs/.last_failure"
 
 _out=$(cd "$PROJ" && "$MUSTER_BIN" explain --log "$FIX/disk_full__build.log" --fix </dev/null 2>&1) || true
 _test_not_contains "fix never runs without a TTY or --yes" "Fix applied" "$_out"

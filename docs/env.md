@@ -77,7 +77,7 @@ Python (`codegen py`, a `SecretStr` wrapper) and Go (`codegen go`, a `Secret` ty
 | `.muster/env/history.jsonl` | yes | who changed what (secrets as fingerprints only) |
 | `.muster/env/local.override.json` | **no** | your personal overrides (`muster flag set --local`) |
 | `.muster/runtime/flags.<env>.json` | **no** | merged flags for a running app (`MUSTER_FLAGS_FILE`) |
-| `~/.muster/env-keys/identity.key` | never | your private key (0600) |
+| `~/.muster/env-keys/identity.key` | never | your private key (0600); `MUSTER_ENV_KEY_DIR` moves the directory |
 
 `muster env init` adds the uncommitted paths and `.env`/`.env.*` to `.gitignore`.
 
@@ -208,7 +208,8 @@ Only properties that matter for this use case are listed. Check each vendor's cu
 
 The spec (`muster-env-spec.md`) was a draft. Phase 1 differs from it where the real code or safety called for it:
 
-- **Key storage.** Keys live in `~/.muster/env-keys/` (0600), not `env_keys/` or the OS keychain.
+- **Key storage.** Keys live in `~/.muster/env-keys/` (0600, or `$MUSTER_ENV_KEY_DIR`), not `env_keys/` or the OS
+  keychain.
   Passphrase-protected key files and keychain storage are not done.
 - **Recipient kinds.** Only `hybrid-x25519-mlkem768`. The classical `x25519` kind (age or ssh-ed25519 keys) and the git
   merge driver are not in v1.
