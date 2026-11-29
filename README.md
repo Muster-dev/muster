@@ -20,6 +20,12 @@
 curl -fsSL https://getmuster.dev/install.sh | bash
 ```
 
+When `~/.local/bin` isn't on your PATH, the installer offers to add it to your
+shell profile (`~/.zshrc`, `~/.bashrc` or `~/.profile`, from `$SHELL`).
+Without a terminal it only prints the line; set `MUSTER_MODIFY_PATH=1` to add
+it anyway (`MUSTER_MODIFY_PATH=0` never touches the profile). The optional
+muster-tui download is checked against its release's `checksums.txt`.
+
 Or clone manually:
 
 ```bash
