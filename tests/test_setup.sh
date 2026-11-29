@@ -282,4 +282,23 @@ _test_eq "manifest containerPort replaces the rollout-status fallback" "tcp|8080
 _test_eq "live probe wins over the manifest" "http|/ready|9000" \
   "$(jq -r '.services.web.health | "\(.type)|\(.endpoint)|\(.port)"' "${PROJ}/muster.json")"
 
+echo ""
+echo "  --cmd / --deploy-cmd helpers"
+
+_test "_setup_check_cmd_spec accepts svc=command" _setup_check_cmd_spec --deploy-cmd 'api=./k8s-deploy.sh api' x
+_test "_setup_check_cmd_spec accepts = inside the command" _setup_check_cmd_spec --deploy-cmd 'api=make deploy ENV=prod' x
+_rc=0; _setup_check_cmd_spec --deploy-cmd 'api=' x >/dev/null 2>&1 || _rc=$?
+_test_eq "_setup_check_cmd_spec rejects an empty command" "1" "$_rc"
+_rc=0; _setup_check_cmd_spec --deploy-cmd "api=$(printf 'a\rb')" x >/dev/null 2>&1 || _rc=$?
+_test_eq "_setup_check_cmd_spec rejects a carriage return" "1" "$_rc"
+_rc=0; _setup_check_cmd_spec --cmd "web=$(printf '%*s' 1025 '' | tr ' ' y)" x >/dev/null 2>&1 || _rc=$?
+_test_eq "_setup_check_cmd_spec rejects > 1024 chars" "1" "$_rc"
+_test_eq "suggestion adds the service with several apps" "./deploy.sh api" "$(_setup_deploy_cmd_suggest ./deploy.sh api 2)"
+_test_eq "suggestion is the script alone with one app" "./deploy.sh" "$(_setup_deploy_cmd_suggest ./deploy.sh api 1)"
+_test_eq "make targets never get the service" "make deploy" "$(_setup_deploy_cmd_suggest 'make deploy' api 3)"
+_FLAG_DEPLOY_CMD=('api-v2=./d.sh')
+_test_eq "_setup_deploy_cmd_for matches the name" "./d.sh" "$(_setup_deploy_cmd_for api-v2 api_v2)"
+_test_eq "_setup_deploy_cmd_for is empty for others" "" "$(_setup_deploy_cmd_for web web)"
+_FLAG_DEPLOY_CMD=()
+
 _test_summary

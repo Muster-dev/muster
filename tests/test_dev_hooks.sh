@@ -218,6 +218,37 @@ _test_contains "healthy after rollback" "1 healthy" "$OUT"
 
 # ────────────────────────────────────────
 echo ""
+echo "  Dev — a stale PID file naming muster's own process tree is never stopped (issue #27)"
+# ────────────────────────────────────────
+
+# After a container restart PIDs start over, so a kept PID file can name the
+# process running the hook (muster, its shell, the docker exec session).
+K="$TEST_TMP/stale"
+_gen "$K" dev "sleep 30" ""
+mkdir -p "$K/.muster/pids"
+for _h in deploy rollback cleanup; do
+  cat > "$TEST_TMP/outer.sh" <<EOF
+echo \$\$ > "$K/.muster/pids/web.pid"
+MUSTER_START_CMD="sleep 30" MUSTER_DEV_START_WAIT=1 bash "$K/.muster/hooks/web/${_h}.sh" >/dev/null 2>&1 || true
+echo "outer survived"
+EOF
+  OUT=$(cd "$K" && bash "$TEST_TMP/outer.sh" 2>&1) || true
+  _test_contains "${_h}.sh never signals an ancestor named in the PID file" "outer survived" "$OUT"
+  [[ -f "$K/.muster/pids/web.pid" ]] && kill "$(cat "$K/.muster/pids/web.pid")" 2>/dev/null || true
+  rm -f "$K/.muster/pids/web.pid"
+done
+# ...and a real app PID is still stopped and replaced
+_hook "$K" deploy "MUSTER_START_CMD=sleep 30" MUSTER_DEV_START_WAIT=1
+_old=$(cat "$K/.muster/pids/web.pid" 2>/dev/null || true)
+_hook "$K" deploy "MUSTER_START_CMD=sleep 30" MUSTER_DEV_START_WAIT=1
+_test_contains "redeploy still stops the running app" "Stopping web (PID ${_old})" "$OUT"
+sleep 0.3
+_gone=yes; kill -0 "${_old:-999999}" 2>/dev/null && _gone=no
+_test_eq "old app process is gone" "yes" "$_gone"
+(cd "$K" && bash .muster/hooks/web/cleanup.sh >/dev/null 2>&1) || true
+
+# ────────────────────────────────────────
+echo ""
 echo "  Deploy/rollback output — no stale progress line, one Rolling back"
 # ────────────────────────────────────────
 

@@ -66,6 +66,11 @@ _hr ssh_timeout 'ssh: connect to host .*(timed out|No route to host|Network is u
   "Couldn't open an SSH connection to the remote host (timeout, DNS or network)." \
   "Check the host name and port, that you're on the right network/VPN, and that sshd is running. Test with: ssh -v <user>@<host>"
 
+# sudo without a terminal (CI, Fleet Cloud agent, scripts)
+_hr sudo_noninteractive 'sudo: a terminal is required|sudo: a password is required|no tty present and no askpass program specified|sudo: no tty present' \
+  "A hook ran sudo, but sudo wanted a password and there was no terminal to type it in (CI, the Fleet Cloud agent, or a script)." \
+  "Don't store the password anywhere. Let the deploy user run just those commands without one: a narrow /etc/sudoers.d/<project>-deploy rule (NOPASSWD, exact commands, checked with visudo -cf). See docs/deploy/hooks.md, \"Hooks that need sudo\"."
+
 # Docker daemon / socket
 _hr docker_sock_permission 'permission denied.*docker\.sock|Got permission denied while trying to connect to the Docker daemon' \
   "Your user isn't allowed to talk to the Docker daemon." \
@@ -104,6 +109,9 @@ _hr oom_killed 'OOMKilled|Out of memory|out of memory: Killed process|JavaScript
   "Raise the memory limit (k8s resources.limits.memory, compose mem_limit, docker run --memory) or reduce memory use. For Node, set NODE_OPTIONS=--max-old-space-size."
 
 # Kubernetes
+_hr k8s_kubeconfig_permission '(error loading config file|kubeconfig|k3s\.yaml).*permission denied' \
+  "kubectl can't read its kubeconfig file (permission denied). On k3s the default /etc/rancher/k3s/k3s.yaml is readable by root only." \
+  "Copy it to your own kubeconfig: mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown \$(id -u):\$(id -g) ~/.kube/config — then set \"k8s\": {\"kubeconfig\": \"~/.kube/config\"} in muster.json (or export KUBECONFIG=~/.kube/config). For muster-agent, add Environment=KUBECONFIG=… to its systemd unit."
 _hr k8s_unauthorized 'You must be logged in to the server|server has asked for the client to provide credentials|error: Unauthorized|Unauthorized\)?$|forbidden: User .* cannot' \
   "kubectl reached the cluster but your credentials were rejected (expired token or missing permissions)." \
   "Refresh your cluster credentials (e.g. aws eks update-kubeconfig, gcloud container clusters get-credentials, az aks get-credentials) and check RBAC for the namespace."
@@ -556,6 +564,16 @@ _hint_enrich_k8s_namespace() {
   fi
 }
 
+_hint_enrich_k8s_kubeconfig_permission() {
+  local f
+  f=$(printf '%s' "$2" | grep -Eo 'open [^ :]+: permission denied' | head -1 | sed -E 's/^open ([^ :]+): .*/\1/') || true
+  [[ -n "$f" ]] && HINT_TITLE="kubectl can't read its kubeconfig ${f} (permission denied)."
+  if [[ "$f" == "/etc/rancher/k3s/k3s.yaml" ]]; then
+    HINT_TITLE="${HINT_TITLE} That's the k3s default, readable by root only."
+  fi
+  return 0
+}
+
 _hint_enrich_k8s_context() {
   local ctx
   ctx=$(kubectl config get-contexts -o name 2>/dev/null | head -5 | tr '\n' ' ')
@@ -894,12 +912,78 @@ hints_print() {
     [[ -n "$HINT_FIX_CMD" ]] && printf '%sFix: %s (%s)\n' "$ind" "$HINT_FIX_LABEL" "$(_hints_fix_display)"
     return 0
   fi
-  printf '%b%bLikely cause:%b %s\n' "$ind" "${BOLD}${YELLOW}" "${RESET}" "$HINT_TITLE"
-  printf '%b%bTry:%b %s\n' "$ind" "${BOLD}" "${RESET}" "$HINT_TRY"
+  local n=${#ind}
+  printf '%b%bLikely cause:%b ' "$ind" "${BOLD}${YELLOW}" "${RESET}"
+  _hints_wrap $(( n + 14 )) $(( n + 14 )) "$HINT_TITLE"
+  printf '%b%bTry:%b ' "$ind" "${BOLD}" "${RESET}"
+  _hints_wrap $(( n + 5 )) $(( n + 5 )) "$HINT_TRY"
   if [[ -n "$HINT_FIX_CMD" ]]; then
-    printf '%b%bFix available:%b %s %b(%s)%b\n' "$ind" "${BOLD}" "${RESET}" "$HINT_FIX_LABEL" "${DIM}" "$(_hints_fix_display)" "${RESET}"
+    printf '%b%bFix available:%b ' "$ind" "${BOLD}" "${RESET}"
+    _hints_wrap $(( n + 15 )) $(( n + 15 )) "${HINT_FIX_LABEL} ($(_hints_fix_display))"
   fi
   printf '%b%bMore: %s%b\n' "$ind" "${DIM}" "$HINT_DOCS" "${RESET}"
+}
+
+# Word-wrap one hint line (issue #23). The caller has already printed
+# `used` visible columns; continuation lines start with `hang` spaces.
+# Width is the terminal (TERM_COLS), at most 80. A parenthesised group,
+# a `backticked` span and the command after a word ending in ":" (up to the
+# next word ending in , . or ;) stay on one line when they fit, so a
+# command shown after "Try:" isn't broken in the middle. Plain text only
+# (no ANSI); --json / --minimal output never goes through here.
+# Usage: _hints_wrap used hang text
+_hints_wrap() {
+  local used="$1" hang="$2" text="$3" width="${TERM_COLS:-80}"
+  [[ "$width" =~ ^[0-9]+$ ]] || width=80
+  (( width > 80 )) && width=80
+  (( width < hang + 20 )) && width=$(( hang + 20 ))
+  local units flat cur="" depth=0 bt=0 cmd=0 w o c b u part
+  units=() flat=()
+  local _noglob=false
+  [[ "$-" == *f* ]] && _noglob=true
+  set -f
+  for w in $text; do
+    # "with: cmd --flag (or other)": the parenthesis ends the command
+    if (( cmd == 1 && depth == 0 && bt == 0 )) && [[ "$w" == "("* && -n "$cur" ]]; then
+      units[${#units[@]}]="$cur"; cur=""; cmd=0
+    fi
+    cur="${cur:+$cur }$w"
+    o="${w//[^(]/}"; c="${w//[^)]/}"
+    depth=$(( depth + ${#o} - ${#c} )); (( depth < 0 )) && depth=0
+    b="${w//[^\`]/}"; (( ${#b} % 2 == 1 )) && bt=$(( 1 - bt ))
+    (( depth > 0 || bt == 1 )) && continue
+    if (( cmd == 1 )); then
+      case "$w" in *,|*.|*\;) cmd=0 ;; *) continue ;; esac
+    elif [[ "$w" == *: ]]; then
+      cmd=1
+    fi
+    units[${#units[@]}]="$cur"; cur=""
+  done
+  [[ -n "$cur" ]] && units[${#units[@]}]="$cur"
+  # A group too long for a whole line is wrapped word by word after all
+  if (( ${#units[@]} > 0 )); then
+    for u in "${units[@]}"; do
+      if (( ${#u} > width - hang )); then
+        for part in $u; do flat[${#flat[@]}]="$part"; done
+      else
+        flat[${#flat[@]}]="$u"
+      fi
+    done
+  fi
+  [[ "$_noglob" == "true" ]] || set +f
+  local col="$used" first=true
+  if (( ${#flat[@]} > 0 )); then
+    for u in "${flat[@]}"; do
+      if [[ "$first" == "true" ]]; then
+        printf '%s' "$u"; col=$(( col + ${#u} )); first=false
+      elif (( col + 1 + ${#u} > width )); then
+        printf '\n%*s%s' "$hang" '' "$u"; col=$(( hang + ${#u} ))
+      else
+        printf ' %s' "$u"; col=$(( col + 1 + ${#u} ))
+      fi
+    done
+  fi
+  printf '\n'
 }
 
 # How to show a fix command: built-in fixes edit muster.json, so describe
@@ -913,12 +997,18 @@ _hints_fix_display() {
 
 # Record the last failure for `muster explain --last` and the dashboard.
 # Args: service action rc log
+# Format: epoch|service|action|rc|log|hint_id|seq — seq is the line count of
+# deploy-events.log at this point, so readers can tell whether an ok deploy
+# came after the failure even within the same second (_next_step_failure_fixed).
 hints_record_failure() {
-  local svc="$1" action="$2" rc="$3" log="$4" dir
+  local svc="$1" action="$2" rc="$3" log="$4" dir seq=0
   dir=$(_hints_project_dir)
   [[ -d "${dir}/.muster" ]] || return 0
   mkdir -p "${dir}/.muster/logs" 2>/dev/null
-  printf '%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$svc" "$action" "$rc" "$log" "${HINT_ID:-}" \
+  [[ -f "${dir}/.muster/logs/deploy-events.log" ]] \
+    && seq=$(awk 'END { print NR }' "${dir}/.muster/logs/deploy-events.log" 2>/dev/null)
+  [[ "$seq" =~ ^[0-9]+$ ]] || seq=0
+  printf '%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$svc" "$action" "$rc" "$log" "${HINT_ID:-}" "$seq" \
     > "${dir}/.muster/logs/.last_failure" 2>/dev/null
 }
 
@@ -958,15 +1048,47 @@ hints_run_fix() {
   else
     printf '  %bRunning:%b %s\n' "${DIM}" "${RESET}" "$(_hints_fix_display)"
   fi
-  local dir rc=0
+  local dir rc=0 cfg_approved=false
   dir=$(_hints_project_dir)
+  # Built-in fixes edit muster.json; note whether it was approved first
+  [[ "$HINT_FIX_CMD" == _hints_fix_* ]] && _hints_config_approved "$dir" && cfg_approved=true
   ( cd "$dir" 2>/dev/null || true; eval "$HINT_FIX_CMD" ) || rc=$?
   if (( rc == 0 )); then
     ok "Fix applied: ${HINT_FIX_LABEL}"
+    [[ "$cfg_approved" == "true" ]] && _hints_reapprove_config "$dir"
   else
     err "Fix command failed (exit ${rc})"
   fi
   return $rc
+}
+
+# True when the project's muster.json matches its approved hash on this
+# machine (valid manifest, hook security on). Args: project_dir
+_hints_config_approved() {
+  local dir="$1"
+  if ! declare -F _config_integrity_check >/dev/null 2>&1; then
+    [[ -n "${MUSTER_ROOT:-}" && -f "$MUSTER_ROOT/lib/core/hook_security.sh" ]] || return 1
+    source "$MUSTER_ROOT/lib/core/hook_security.sh"
+  fi
+  declare -F global_config_get >/dev/null 2>&1 \
+    && [[ "$(global_config_get "hook_security" 2>/dev/null || true)" == "off" ]] && return 1
+  _hook_trust_exists "$dir" || return 1
+  _hook_manifest_verify_sig "${_HOOK_TRUST_DIR}/hooks.manifest"
+  [[ $? -eq 1 ]] && return 1
+  has_cmd jq || return 1
+  _config_integrity_check "$dir"
+}
+
+# After a built-in fix: re-approve only the muster.json entry, so the next
+# deploy doesn't stop on a change muster made itself. Args: project_dir
+_hints_reapprove_config() {
+  local dir="$1" cfg
+  cfg=$(_hook_config_file "$dir")
+  [[ -n "$cfg" ]] || return 0
+  if _hook_manifest_approve_key "$dir" "_config/${cfg##*/}" "$cfg"; then
+    info "Re-approved ${cfg##*/} on this machine (the change came from this fix)"
+  fi
+  return 0
 }
 
 # Current hint as a JSON object

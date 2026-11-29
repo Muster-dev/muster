@@ -69,7 +69,7 @@ Previews the deploy plan without executing anything. For each service, shows:
 Before any hook runs, `muster deploy` checks what the selected services need (`lib/core/preflight.sh`):
 
 - the tools the hooks use (docker, compose v1/v2, kubectl) and whether the Docker daemon is reachable
-- the kube context exists, the cluster answers, and the configured namespaces exist; you also get a warning when the context looks like production and the project doesn't
+- the kube context exists, the cluster answers, and the configured namespaces exist; you also get a warning when the context looks like production and the project doesn't. Each `k8s.kubeconfig` the services use is checked separately, and an unreadable kubeconfig (k3s's root-only `/etc/rancher/k3s/k3s.yaml`) is reported as such, with the fix ([hooks.md](hooks.md#kubeconfig-k8skubeconfig))
 - free disk space
 - ports for dev/bare services aren't held by another process (muster's own previous instance is fine)
 - deploy hooks exist and are executable
@@ -104,6 +104,8 @@ muster explain api        # api's newest log
 muster explain --fix      # explain, then offer the fix
 muster explain --json     # for muster-tui and scripts
 ```
+
+A built-in fix that edits `muster.json` (raise `deploy_timeout`, reorder `deploy_order`, fix `health.port`) re-approves `muster.json` on this machine afterwards, but only when it was approved right before the fix. muster prints one line when it does. A hand edit that wasn't approved still has to be approved.
 
 Failed health checks get the same treatment. muster probes the check and reports a wrong port (pointing at the port the service is actually listening on), nothing listening, a timeout, HTTP 5xx or HTTP 4xx.
 
@@ -172,6 +174,16 @@ It is exported to every hook as `MUSTER_START_CMD`, so `deploy.sh` and
 `rollback.sh` always run the same command. The `START_CMD` written into
 generated hooks is only a fallback for older configs and for running a hook by
 hand.
+
+## Deploy command
+
+To deploy a service with a script the project already has, use
+`muster setup --deploy-cmd api="./k8s-deploy.sh api"` (repeatable; on an
+existing project it updates that service in place). It is stored as
+`"deploy_cmd"` in `muster.json`, exported to every hook as `MUSTER_DEPLOY_CMD`
+(empty when unset), and the generated `deploy.sh` runs it from the project
+root; health, rollback and logs keep the stack's hooks. See
+[hooks.md](hooks.md#wrapping-an-existing-deploy-script).
 
 ## Health Checks
 

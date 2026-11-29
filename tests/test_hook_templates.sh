@@ -178,4 +178,28 @@ _test_eq "_infra_default_image nginx" "nginx:alpine" "$(_infra_default_image ngi
 _test_eq "_infra_default_image empty for api" "" "$(_infra_default_image api)"
 _test_eq "_infra_default_image empty for web" "" "$(_infra_default_image web)"
 
+# ────────────────────────────────────────
+echo ""
+echo "  Templates — deploy-cmd wrapper (setup --deploy-cmd)"
+# ────────────────────────────────────────
+
+_test "deploy-cmd template passes bash -n" bash -n "$MUSTER_ROOT/templates/hooks/deploy-cmd.sh"
+_wd="${TMPDIR}/wrap/.muster/hooks/api"
+mkdir -p "$_wd"
+echo 'old' > "${_wd}/deploy.sh"
+chmod 555 "${_wd}/deploy.sh"
+_setup_write_deploy_cmd_hook "$_wd" "api" "k8s"
+_wrap=$(cat "${_wd}/deploy.sh")
+_test_not_contains "wrapper has no placeholders left" "{{" "$_wrap"
+_test_contains "wrapper names the service" "--deploy-cmd api=" "$_wrap"
+_test_contains "wrapper names the stack" "k8s templates" "$_wrap"
+_test_contains "wrapper uses the project-root preamble" '_root="${0%/.muster/hooks/*}"' "$_wrap"
+_test_contains "wrapper execs MUSTER_DEPLOY_CMD" 'exec bash -c "$DEPLOY_CMD"' "$_wrap"
+_test "wrapper is executable (read-only hook replaced)" test -x "${_wd}/deploy.sh"
+_wout=$(cd "$TMPDIR" && MUSTER_DEPLOY_CMD='echo "ran in $PWD"' bash "${_wd}/deploy.sh" 2>&1)
+_test_contains "wrapper runs the command from the project root" "ran in $(cd "${TMPDIR}/wrap" && pwd)" "$_wout"
+_wrc=0
+MUSTER_DEPLOY_CMD='exit 7' bash "${_wd}/deploy.sh" >/dev/null 2>&1 || _wrc=$?
+_test_eq "wrapper passes the command's exit code through" "7" "$_wrc"
+
 _test_summary

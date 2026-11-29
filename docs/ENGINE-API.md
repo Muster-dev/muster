@@ -102,6 +102,10 @@ would configure. Writes nothing. Accepts `--path`, `--stack`,
      "hooks_template": "compose", "source_files": ["docker-compose.yml", "api/Dockerfile"]}
   ],
   "deploy_order": ["redis", "api"],
+  "deploy_scripts": [
+    {"file": "k8s-deploy.sh", "command": "./k8s-deploy.sh",
+     "suggestion": "muster setup --deploy-cmd api=\"./k8s-deploy.sh\""}
+  ],
   "warnings": []
 }
 ```
@@ -120,6 +124,12 @@ would configure. Writes nothing. Accepts `--path`, `--stack`,
   in files but not as a deployment in the scanned cluster.
 - `warnings`: scanner messages (cluster unreachable, …), "Config already
   exists" (setup would need `--force`), "No services detected".
+- `deploy_scripts`: deploy scripts the project already has (`deploy.sh`,
+  `*-deploy.sh`, `deploy/*.sh`, `scripts/deploy.sh`, a Makefile `deploy:`
+  target → `make deploy`, a justfile `deploy` recipe → `just deploy`), with
+  the `--deploy-cmd` line that would wire one to the first app service.
+  Suggestions only: setup never uses them without `--deploy-cmd` (or a yes in
+  the interactive wizard). Empty array when none.
 
 ## status --json
 
@@ -160,7 +170,8 @@ would configure. Writes nothing. Accepts `--path`, `--stack`,
 - `target`: what the health check aims at (URL, `tcp://host:port`, or the
   command), null when unknown.
 - `remote`: `user@host[:port]` for remote services.
-- `last_deploy`: latest deploy event from history, or null.
+- `last_deploy`: latest deploy event from history, or null. Its `status`
+  is one of the [history](#history---json) values (`unhealthy` included).
 - `locked_by` (`{user, host, source, pid, started}`) / `deploying`: a
   deploy of this service is running (any terminal or machine).
 - Top-level `deploying` / `deploy_lock` (`{user, pid, started, services}`):
@@ -189,7 +200,11 @@ Array, oldest first (last 20 unless `--all`):
 ```
 
 `action`: `deploy`, `rollback`, `restart`, `promote`, `abort`. `status`:
-`ok`, `failed`, `cancelled`. `source`: `local` or the fleet/group deployer.
+`ok`, `failed`, `cancelled`, `unhealthy`. `unhealthy` (added after 0.8.1)
+is a rolling deploy whose hook succeeded but whose post-deploy health check
+failed; the event also carries `"health": "unhealthy"`. Earlier versions
+logged these as `ok`. Treat unknown status values as not-ok.
+`source`: `local` or the fleet/group deployer.
 `version`, `image`, `strategy` (added in 0.8) are null for entries written
 before them or when unknown.
 
@@ -224,7 +239,7 @@ and the Fleet Cloud activity reporter.
 | `run_id` | Same for every service of one `muster deploy` run |
 | `duration` | Seconds for this attempt (git pull → health check); excludes prompts/menus after it |
 | `exit_code` | Deploy hook exit code (124 = timeout, 130 = cancelled) |
-| `health` | `healthy`, `unhealthy` or `disabled` (rolling deploys) |
+| `health` | `healthy`, `unhealthy` or `disabled` (rolling deploys). With `unhealthy` the event's `status` is `"unhealthy"`, not `"ok"`; insights counts it as a failure in the `health` phase |
 | `failed_phase` | On `failed`: `hook`, `rollout` or `blocked` (security gate) |
 | `phases.preflight` | Preflight checks (first service of a run only) |
 | `phases.git_pull` | Auto `git pull` before the hook |
@@ -312,8 +327,8 @@ them.
 
 ## hooks status --json
 
-Approval state of every hook file on this machine (the trust store under
-`~/.muster/trust/`), plus `muster.json` and `.env`.
+Approval state of every file under `.muster/hooks/` on this machine (the
+trust store under `~/.muster/trust/`), plus `muster.json` and `.env`.
 
 ```json
 {
@@ -325,15 +340,35 @@ Approval state of every hook file on this machine (the trust store under
   "files": [
     {"service": "api", "file": "deploy.sh", "key": "api/deploy.sh", "path": ".muster/hooks/api/deploy.sh",
      "state": "changed", "approved_at": "2026-11-26T18:02:11Z",
-     "approved_copy": "/Users/me/.muster/trust/362f…/approved/api/deploy.sh", "dangerous": []}
+     "approved_copy": "/Users/me/.muster/trust/362f…/approved/api/deploy.sh", "dangerous": [], "shared": false},
+    {"service": null, "file": "_common.sh", "key": "_shared/_common.sh", "path": ".muster/hooks/_common.sh",
+     "state": "new", "approved_at": null, "approved_copy": null, "dangerous": [], "shared": true}
   ],
   "config": {"service": null, "file": "muster.json", "key": "_config/muster.json", "path": "muster.json",
-             "state": "approved", "approved_at": "…", "approved_copy": "…", "dangerous": []},
+             "state": "approved", "approved_at": "…", "approved_copy": "…", "dangerous": [], "shared": false},
   "env": null,
-  "pending": ["api/deploy.sh"]
+  "pending": ["api/deploy.sh", "_shared/_common.sh"]
 }
 ```
 
+- `files` order: each service directory's `*.sh` and `justfile`, then
+  shared files (`_shared/…`, sorted), then approved files that are gone.
+- `shared: true` for files every service's approval depends on (hooks can
+  source them). Two kinds:
+  - `_shared/<path>` keys (`service: null`): top-level files such as
+    `_common.sh`, anything two or more directories deep
+    (`_shared/lib/sub/util.sh`), and files other than `*.sh`/`justfile`
+    in a first-level directory (`_shared/api/config.yaml`).
+  - hooks (`*.sh`, `justfile`) of a first-level directory that isn't a
+    service in `muster.json`, such as `lib/`: they keep their `lib/util.sh`
+    key and `service` is the directory name.
+
+  A change to any shared file blocks every service's deploy, rollback and
+  restart until it's approved, and approving any service (or everything)
+  approves the shared files too. `dangerous` is checked only for shared
+  shell files (`*.sh`, `*.bash`, `justfile`).
+- Upgrading from a version without shared entries: approved hooks stay
+  approved; existing shared files show as `new` and are approved once.
 - `state`: `approved`, `changed` (differs from the approved version), `new`
   (never approved here), `missing` (approved, file gone — not pending).
 - `signature`: `valid`, `invalid` (manifest tampered — everything is `new`),
@@ -348,9 +383,9 @@ Approval state of every hook file on this machine (the trust store under
 ## hooks approve --yes [service…] --json
 
 Approves what's pending without a prompt (no sudo; `--yes` is the
-confirmation). With services, approves their pending hooks (and a changed
-`muster.json`, as `deploy --yes` does); without, approves everything
-including `.env`.
+confirmation). With services, approves their pending hooks, pending shared
+files (`_shared/…` and helper-directory hooks) and a changed `muster.json`,
+as `deploy --yes` does; without, approves everything including `.env`.
 
 ```json
 {"ok": true, "count": 2,
@@ -522,8 +557,17 @@ followed by a normal `deploy --json` stream for that service.
 
 - `--tail N`: last N lines, then `end`. Uses the stack's log command:
   `source` `kubectl`, `docker compose`, `docker`, `file` (dev), otherwise
-  `hook` (the logs hook, stopped after 5s, `MUSTER_LOGS_TAIL` set) or
-  `deploy_log` (latest deploy log).
+  `hook` (the logs hook) or `deploy_log` (latest deploy log).
+  k8s services report `hook` when `.muster/hooks/<svc>/logs.sh` is
+  executable and isn't the unedited hook setup generated; `kubectl` only
+  without one. muster's own kubectl uses `k8s.kubeconfig` from muster.json
+  (else the inherited `KUBECONFIG`).
+- A logs hook runs with `MUSTER_LOGS_TAIL=N`, `MUSTER_LOGS_FOLLOW=0|1` and the
+  usual hook env (`MUSTER_K8S_*`, `KUBECONFIG`, `MUSTER_CRED_*`; over SSH for
+  remote services). Without `--follow` it is stopped after 5s (30s when the
+  hook reads `MUSTER_LOGS_TAIL`/`MUSTER_LOGS_FOLLOW`) and `end.exit_code` is
+  0; a hook that exits by itself reports its own exit code (non-zero exits 1
+  from `muster logs` too).
 - `--tail N --follow`: last N lines, then keeps streaming until killed.
 - `--json` alone: follows the usual source (logs hook / just recipe /
   latest deploy log) until killed.

@@ -43,6 +43,28 @@ _next_step_last_ok() {
   printf '%s' "$e"
 }
 
+# Returns 0 when a deploy of svc succeeded after the failure recorded in
+# .muster/logs/.last_failure. seq is the line count of the events log when
+# the failure was recorded (hints_record_failure): an ok deploy line after
+# it fixed the failure, whatever the clock says. Records without seq (or a
+# log that has since shrunk) fall back to timestamps, where a tie counts as
+# not fixed. Usage: _next_step_failure_fixed events svc ts [seq]
+_next_step_failure_fixed() {
+  local events="$1" svc="$2" ts="$3" seq="${4:-}" lines
+  [[ -f "$events" ]] || return 1
+  if [[ "$seq" =~ ^[0-9]+$ ]]; then
+    lines=$(awk 'END { print NR }' "$events" 2>/dev/null)
+    if [[ "$lines" =~ ^[0-9]+$ ]] && (( lines >= seq )); then
+      awk -v n="$seq" -v s="\"service\":\"${svc}\"" '
+        NR > n && index($0, s) && index($0, "\"action\":\"deploy\"") && index($0, "\"status\":\"ok\"") { f = 1 }
+        END { exit(f ? 0 : 1) }' "$events" 2>/dev/null
+      return
+    fi
+  fi
+  [[ "$ts" =~ ^[0-9]+$ ]] || return 1
+  (( $(_next_step_last_ok "$events" "$svc") > ts ))
+}
+
 # A blue-green/canary rollout waiting for a human, from the local mirror
 # the rollout engine keeps (.muster/logs/.rollouts/<svc>.json, see
 # _ro_mirror). Mirrors older than 14 days are ignored. Sets
@@ -120,13 +142,11 @@ _next_step() {
   # 1. A failure that hasn't been fixed by a later successful deploy
   local lf="${logs}/.last_failure"
   if [[ -f "$lf" ]]; then
-    local ts svc action _rest
-    IFS='|' read -r ts svc action _rest < "$lf"
+    local ts svc action _rc _log _hid seq _rest
+    IFS='|' read -r ts svc action _rc _log _hid seq _rest < "$lf"
     if [[ "$ts" =~ ^[0-9]+$ && -n "$svc" ]]; then
       local age=$(( $(date +%s) - ts ))
-      local last_ok
-      last_ok=$(_next_step_last_ok "$events" "$svc")
-      if (( age < 86400 )) && (( last_ok < ts )); then
+      if (( age < 86400 )) && ! _next_step_failure_fixed "$events" "$svc" "$ts" "$seq"; then
         local what="failed"
         [[ "$action" == "rollback" ]] && what="rollback failed"
         [[ "$action" == "health" ]] && what="failed its health check"

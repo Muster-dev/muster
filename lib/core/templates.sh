@@ -178,6 +178,24 @@ _setup_copy_hooks() {
   done
 }
 
+# ── Deploy hook that runs the project's own deploy command ──
+# Replaces hook_dir/deploy.sh with templates/hooks/deploy-cmd.sh, which runs
+# $MUSTER_DEPLOY_CMD ("deploy_cmd" in muster.json) from the project root.
+# The other hooks stay as the stack templates wrote them.
+# Args: hook_dir svc_name stack
+_setup_write_deploy_cmd_hook() {
+  local hook_dir="$1" svc_name="$2" stack="${3:-bare}"
+  local template="${MUSTER_ROOT}/templates/hooks/deploy-cmd.sh"
+  [[ -f "$template" ]] || return 1
+  [[ -f "${hook_dir}/deploy.sh" && ! -w "${hook_dir}/deploy.sh" ]] && \
+    chmod u+w "${hook_dir}/deploy.sh" 2>/dev/null
+  sed \
+    -e "s|{{SERVICE_NAME}}|$(_escape_sed_replacement "$svc_name")|g" \
+    -e "s|{{STACK}}|$(_escape_sed_replacement "$stack")|g" \
+    "$template" > "${hook_dir}/deploy.sh"
+  chmod 755 "${hook_dir}/deploy.sh"
+}
+
 # ── Copy justfile template for a service, replacing placeholders ──
 # Args: svc_key svc_name hook_dir port
 _setup_copy_justfile() {

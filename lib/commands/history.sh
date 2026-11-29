@@ -32,6 +32,8 @@ _history_log_event() {
     extra="${extra}$(_perf_event_json "$status")"
     _PERF_PREFLIGHT_USED=true   # only the run's first service carries preflight
   fi
+  # "unhealthy" = the hook succeeded but the health check failed
+  [[ "$status" == "unhealthy" && "$extra" != *'"health":'* ]] && extra="${extra},\"health\":\"unhealthy\""
   printf '{"ts":"%s","service":%s,"action":%s,"status":%s,"commit":%s%s}\n' \
     "$ts" "$(_json_str "$svc")" "$(_json_str "$action")" "$(_json_str "$status")" "$(_json_str "$commit")" "$extra" \
     >> "${log_dir}/deploy-events.log"
@@ -244,8 +246,8 @@ cmd_history() {
   echo ""
 
   # Table header
-  printf "  ${BOLD}%-20s  %-12s  %-10s  %-8s  %-9s${RESET}\n" "TIMESTAMP" "SERVICE" "ACTION" "STATUS" "COMMIT"
-  printf "  ${DIM}%-20s  %-12s  %-10s  %-8s  %-9s${RESET}\n" "--------------------" "------------" "----------" "--------" "---------"
+  printf "  ${BOLD}%-20s  %-12s  %-10s  %-9s  %-9s${RESET}\n" "TIMESTAMP" "SERVICE" "ACTION" "STATUS" "COMMIT"
+  printf "  ${DIM}%-20s  %-12s  %-10s  %-9s  %-9s${RESET}\n" "--------------------" "------------" "----------" "---------" "---------"
 
   local i
   for (( i = start; i < count; i++ )); do
@@ -262,13 +264,15 @@ cmd_history() {
       color="$GREEN"
     elif [[ "$st" == "failed" ]]; then
       color="$RED"
+    elif [[ "$st" == "unhealthy" ]]; then
+      color="$YELLOW"
     fi
 
     local src="${sources[$i]:-}"
     if [[ -n "$src" ]]; then
-      printf "  %-20s  %-12s  %-10s  ${color}%-8s${RESET}  ${DIM}%-9s${RESET}  ${DIM}via %s${RESET}\n" "$ts" "$svc" "$action" "$st" "$cm" "$src"
+      printf "  %-20s  %-12s  %-10s  ${color}%-9s${RESET}  ${DIM}%-9s${RESET}  ${DIM}via %s${RESET}\n" "$ts" "$svc" "$action" "$st" "$cm" "$src"
     else
-      printf "  %-20s  %-12s  %-10s  ${color}%-8s${RESET}  ${DIM}%-9s${RESET}\n" "$ts" "$svc" "$action" "$st" "$cm"
+      printf "  %-20s  %-12s  %-10s  ${color}%-9s${RESET}  ${DIM}%-9s${RESET}\n" "$ts" "$svc" "$action" "$st" "$cm"
     fi
   done
 

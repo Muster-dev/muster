@@ -235,6 +235,13 @@ _config_validate() {
       _v_errors=$(( _v_errors + 1 ))
     fi
 
+    # k8s.kubeconfig (a path string, e.g. "~/.kube/config")
+    _v_val=$(jq -r --arg s "$_v_svc_key" '.services[$s].k8s.kubeconfig? // "" | type' "$CONFIG_FILE" 2>/dev/null)
+    if [[ -n "$_v_val" && "$_v_val" != "string" ]]; then
+      printf '%b\n' "  ${RED}✗${RESET} Config error: k8s.kubeconfig must be a path string for \"${_v_svc_key}\"" >&2
+      _v_errors=$(( _v_errors + 1 ))
+    fi
+
     # remote.host + remote.user (required when remote.enabled is true)
     _v_remote_enabled=$(jq -r --arg s "$_v_svc_key" '.services[$s].remote.enabled // empty' "$CONFIG_FILE" 2>/dev/null)
     if [[ "$_v_remote_enabled" == "true" ]]; then
@@ -251,6 +258,13 @@ _config_validate() {
     fi
 
   done < <(jq -r '.services | keys[]' "$CONFIG_FILE" 2>/dev/null)
+
+  # Top-level k8s.kubeconfig (default for every service)
+  _v_val=$(jq -r '.k8s.kubeconfig? // "" | type' "$CONFIG_FILE" 2>/dev/null)
+  if [[ -n "$_v_val" && "$_v_val" != "string" ]]; then
+    printf '%b\n' "  ${RED}✗${RESET} Config error: k8s.kubeconfig must be a path string" >&2
+    _v_errors=$(( _v_errors + 1 ))
+  fi
 
   # ── Deploy strategies (blue-green / canary; docs/rollouts.md) ──
   local _v_line
@@ -442,13 +456,129 @@ config_set() {
   fi
 }
 
-# Return hook env vars for a service: MUSTER_DEPLOY_TIMEOUT and
-# MUSTER_START_CMD (any stack), then the k8s ones (from .services.<svc>.k8s)
+# ── kubeconfig (services.<svc>.k8s.kubeconfig, top-level k8s.kubeconfig) ──
+#
+# KUBECONFIG the user's environment had when muster started (refreshed by
+# _load_env_file for a .env value). Services without a configured kubeconfig
+# get it back, so one service's kubeconfig never leaks into the next one.
+_MUSTER_KC_ORIG="${KUBECONFIG-}"
+
+# The kubeconfig muster.json sets for a service, as written (no ~ expansion):
+# services.<svc>.k8s.kubeconfig, else the top-level k8s.kubeconfig. Empty when
+# neither is set (kubectl then uses $KUBECONFIG or ~/.kube/config).
+# Usage: k8s_kubeconfig_raw [svc]
+k8s_kubeconfig_raw() {
+  local svc="${1:-}" kc=""
+  [[ -n "${CONFIG_FILE:-}" && -f "$CONFIG_FILE" ]] || return 0
+  if [[ -n "$svc" ]]; then
+    kc=$(config_get ".services.${svc}.k8s.kubeconfig" 2>/dev/null)
+    [[ "$kc" == "null" ]] && kc=""
+  fi
+  if [[ -z "$kc" ]]; then
+    kc=$(config_get ".k8s.kubeconfig" 2>/dev/null)
+    [[ "$kc" == "null" ]] && kc=""
+  fi
+  printf '%s' "$kc"
+}
+
+# Expand a leading ~ in each element of a kubeconfig path list (a:b:c)
+_k8s_expand_kubeconfig() {
+  local rest="$1" out="" part
+  while true; do
+    part="${rest%%:*}"
+    case "$part" in
+      "~") part="$HOME" ;;
+      \~/*) part="${HOME}/${part:2}" ;;
+    esac
+    out="${out}${out:+:}${part}"
+    [[ "$rest" == *:* ]] || break
+    rest="${rest#*:}"
+  done
+  printf '%s' "$out"
+}
+
+# The configured kubeconfig for a service with ~ expanded (for this machine).
+# Empty when muster.json sets none.
+# Usage: k8s_kubeconfig_for_service [svc]
+k8s_kubeconfig_for_service() {
+  local raw
+  raw=$(k8s_kubeconfig_raw "${1:-}")
+  [[ -n "$raw" ]] && _k8s_expand_kubeconfig "$raw"
+  return 0
+}
+
+# Run a command with KUBECONFIG set to the service's configured kubeconfig
+# (in a subshell); without one, the inherited KUBECONFIG applies unchanged.
+# Usage: k8s_kc_run svc command [args...]
+k8s_kc_run() {
+  local _kc
+  _kc=$(k8s_kubeconfig_for_service "$1")
+  shift
+  if [[ -n "$_kc" ]]; then
+    ( export KUBECONFIG="$_kc"; "$@" )
+  else
+    "$@"
+  fi
+}
+
+# True when muster.json sets a kubeconfig anywhere (top level or a service)
+_k8s_kubeconfig_any() {
+  [[ -n "${CONFIG_FILE:-}" && -f "$CONFIG_FILE" ]] || return 1
+  if ! has_cmd jq; then
+    [[ -n "$(k8s_kubeconfig_raw)" ]]
+    return $?
+  fi
+  jq -e '((.k8s.kubeconfig? // "") != "") or ([(.services // {})[] | .k8s.kubeconfig? // empty | select(. != "")] | length > 0)' \
+    "$CONFIG_FILE" >/dev/null 2>&1
+}
+
+# KUBECONFIG line for a service's hook env (k8s_env_for_service):
+#   configured   local: ~ expanded; remote: as written (the remote shell
+#                expands a leading ~/, see _env_export_line in utils.sh)
+#   not configured, but another service is: the user's original KUBECONFIG
+#                (local only), so a previous service's value is reset
+#   otherwise    nothing — the inherited environment applies
+# Usage: _k8s_kubeconfig_env_line svc [remote]
+_k8s_kubeconfig_env_line() {
+  local svc="$1" remote="${2:-}" raw
+  if [[ -z "$remote" ]] && declare -F remote_is_enabled >/dev/null 2>&1 && remote_is_enabled "$svc" 2>/dev/null; then
+    remote="remote"
+  fi
+  raw=$(k8s_kubeconfig_raw "$svc")
+  if [[ -n "$raw" ]]; then
+    if [[ -n "$remote" ]]; then
+      echo "KUBECONFIG=${raw}"
+    else
+      echo "KUBECONFIG=$(_k8s_expand_kubeconfig "$raw")"
+    fi
+  elif [[ -z "$remote" ]] && _k8s_kubeconfig_any; then
+    echo "KUBECONFIG=${_MUSTER_KC_ORIG}"
+  fi
+  return 0
+}
+
+# Undo one exported hook env var after the hook ran. KUBECONFIG goes back to
+# the user's own value instead of being unset.
+# Usage: _hook_env_unset KEY
+_hook_env_unset() {
+  if [[ "$1" == "KUBECONFIG" && -n "${_MUSTER_KC_ORIG:-}" ]]; then
+    export KUBECONFIG="$_MUSTER_KC_ORIG"
+  else
+    unset "$1"
+  fi
+}
+
+# Return hook env vars for a service: MUSTER_DEPLOY_TIMEOUT, MUSTER_START_CMD
+# and MUSTER_DEPLOY_CMD (any stack), KUBECONFIG (k8s.kubeconfig, see
+# _k8s_kubeconfig_env_line), then the k8s ones (from .services.<svc>.k8s)
 # Outputs MUSTER_K8S_DEPLOYMENT=name, MUSTER_K8S_NAMESPACE=ns, MUSTER_K8S_SERVICE=svc
-# Usage: k8s_env_for_service "api"
+# Pass "remote" when the env goes to another machine (fleet push): the
+# kubeconfig is then sent as written and never taken from this machine.
+# Usage: k8s_env_for_service "api" [remote]
 k8s_env_for_service() {
   local svc="$1"
   local deployment namespace deploy_timeout
+  _k8s_kubeconfig_env_line "$svc" "${2:-}"
   # Every stack's hooks can read the timeout (docs/deploy/deploy.md)
   deploy_timeout=$(config_get ".services.${svc}.deploy_timeout")
   if [[ -n "$deploy_timeout" && "$deploy_timeout" != "null" ]]; then
@@ -461,6 +591,12 @@ k8s_env_for_service() {
   start_cmd=$(config_get ".services.${svc}.start")
   [[ "$start_cmd" == "null" ]] && start_cmd=""
   echo "MUSTER_START_CMD=${start_cmd}"
+  # Project deploy command ("deploy_cmd", muster setup --deploy-cmd) that the
+  # generated deploy.sh runs. Always printed, like MUSTER_START_CMD.
+  local deploy_cmd
+  deploy_cmd=$(config_get ".services.${svc}.deploy_cmd")
+  [[ "$deploy_cmd" == "null" ]] && deploy_cmd=""
+  echo "MUSTER_DEPLOY_CMD=${deploy_cmd}"
   deployment=$(config_get ".services.${svc}.k8s.deployment")
   namespace=$(config_get ".services.${svc}.k8s.namespace")
   [[ "$deployment" == "null" || -z "$deployment" ]] && return

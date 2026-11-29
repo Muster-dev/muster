@@ -18,6 +18,7 @@ _cc_cleanup() {
 }
 trap _cc_cleanup EXIT
 export HOME="$TMP/home"
+unset KUBECONFIG
 mkdir -p "$HOME" "$TMP/bin" "$TMP/proj" "$TMP/elsewhere"
 export MUSTER_CLOUD_NO_KEYCHAIN=1 MUSTER_NO_VERIFY=true MUSTER_NO_BROWSER=1 NO_COLOR=1 MUSTER_CONNECT_WAIT=3
 # Pretend there is a service manager unless a case says otherwise
@@ -100,6 +101,29 @@ _test_contains "online after status --connected" "now shows up under Servers" "$
 kill "$_bg_pid" 2>/dev/null || true
 rm -f "$HOME/.muster/muster-agent.pid"
 
+echo "  --yes without a terminal or systemd: starts the agent too (issue #26)"
+: > "$CALLS"
+out=$(cd "$TMP/proj" && MUSTER_SERVICE_MANAGER=none PATH="$TMP/bin:$PATH" "$M" cloud connect --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "exits 0" "0" "$rc"
+_test_not_contains "no install-service" "install-service" "$(cat "$CALLS")"
+_test_contains "starts the agent in the background" "running in the background" "$out"
+_test_contains "log under ~/.muster" "$HOME/.muster/muster-agent.log" "$out"
+_bg_pid=$(cat "$HOME/.muster/muster-agent.pid" 2>/dev/null || true)
+_test "background agent is alive (pid file)" kill -0 "${_bg_pid:-999999}"
+_test_contains "polls status --connected" "status --connected" "$(cat "$CALLS")"
+_test_contains "reports connected" "Agent connected to Fleet Cloud" "$out"
+_test_not_contains "doesn't just print the command" "Start the agent with" "$out"
+kill "$_bg_pid" 2>/dev/null || true
+rm -f "$HOME/.muster/muster-agent.pid"
+# --yes --no-service still starts nothing
+: > "$CALLS"
+out=$(cd "$TMP/proj" && MUSTER_SERVICE_MANAGER=none PATH="$TMP/bin:$PATH" "$M" cloud connect --yes --no-service </dev/null 2>&1) && rc=0 || rc=$?
+_test_not_contains "--no-service wins over --yes" "running in the background" "$out"
+# --yes with systemd present keeps the old non-interactive default (no sudo)
+: > "$CALLS"
+out=$(cd "$TMP/proj" && PATH="$TMP/bin:$PATH" "$M" cloud connect --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test_not_contains "--yes with systemd doesn't install a service" "install-service" "$(cat "$CALLS")"
+
 : > "$CALLS"
 out=$(cd "$TMP/proj" && FAKE_SERVICE_RC=1 PATH="$TMP/bin:$PATH" "$M" cloud connect --user-service </dev/null 2>&1) && rc=0 || rc=$?
 _test_contains "service install failure → background fallback" "starting muster-agent in the background instead" "$out"
@@ -170,5 +194,29 @@ if command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   _test_contains "QR of the verification URL via qrencode" "QR[-t ansiutf8 -m 2 http://localhost/device?code=WXYZ-2345]" "$out"
   rm -f "$TMP/bin/qrencode"
 fi
+
+echo "  KUBECONFIG for the systemd agent (drop-in)"
+SD="$TMP/systemd"
+mkdir -p "$SD" "$TMP/k8sproj"
+printf '#!/usr/bin/env bash\nexec "$@"\n' > "$TMP/bin/sudo"; chmod +x "$TMP/bin/sudo"
+printf '{"project":"k","k8s":{"kubeconfig":"~/.kube/config"},"services":{"api":{"k8s":{"deployment":"api"}}}}\n' > "$TMP/k8sproj/muster.json"
+: > "$CALLS"
+out=$(cd "$TMP/k8sproj" && MUSTER_SYSTEMD_DIR="$SD" PATH="$TMP/bin:$PATH" "$M" cloud connect --service </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "exits 0" "0" "$rc"
+_test "without --yes or a terminal nothing is written" test ! -e "$SD/muster-agent.service.d/kubeconfig.conf"
+_test_contains "explains the drop-in" "muster-agent.service.d/kubeconfig.conf" "$out"
+_test_contains "with the expanded kubeconfig" "Environment=\"KUBECONFIG=${HOME}/.kube/config\"" "$out"
+out=$(cd "$TMP/k8sproj" && MUSTER_SYSTEMD_DIR="$SD" PATH="$TMP/bin:$PATH" "$M" cloud connect --service --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "--yes exits 0" "0" "$rc"
+_test_eq "--yes writes the drop-in" "[Service]|Environment=\"KUBECONFIG=${HOME}/.kube/config\"" \
+  "$(paste -sd'|' "$SD/muster-agent.service.d/kubeconfig.conf" 2>/dev/null)"
+rm -rf "$SD/muster-agent.service.d"
+out=$(cd "$TMP/proj" && KUBECONFIG=/etc/kube/admin.conf MUSTER_SYSTEMD_DIR="$SD" PATH="$TMP/bin:$PATH" "$M" cloud connect --service --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "shell KUBECONFIG is used without k8s.kubeconfig" "Environment=\"KUBECONFIG=/etc/kube/admin.conf\"" \
+  "$(sed -n 2p "$SD/muster-agent.service.d/kubeconfig.conf" 2>/dev/null)"
+rm -rf "$SD/muster-agent.service.d"
+out=$(cd "$TMP/proj" && MUSTER_SYSTEMD_DIR="$SD" PATH="$TMP/bin:$PATH" "$M" cloud connect --service --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test "no kubeconfig anywhere → no drop-in" test ! -e "$SD/muster-agent.service.d"
+_test_not_contains "and no KUBECONFIG talk" "KUBECONFIG" "$out"
 
 _test_summary

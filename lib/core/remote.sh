@@ -134,12 +134,18 @@ remote_exec_stdout() {
       [[ -z "$_cred_line" ]] && continue
       local _ck="${_cred_line%%=*}"
       local _cv="${_cred_line#*=}"
-      _script="${_script}$(printf "export %s=%q\n" "$_ck" "$_cv")"
+      # $(…) drops the trailing newline: add it back, one command per line
+      _script="${_script}$(_env_export_line "$_ck" "$_cv")
+"
     done <<< "$cred_env_lines"
   fi
   if [[ -n "$_REMOTE_PROJECT_DIR" ]]; then
-    _script="${_script}$(printf 'cd %q || exit 1\n' "$_REMOTE_PROJECT_DIR")"
+    _script="${_script}$(printf 'cd %q || exit 1' "$_REMOTE_PROJECT_DIR")
+"
   fi
+  # Hooks can rely on MUSTER_PROJECT_DIR: the remote project_dir (or the
+  # login directory when none is set)
+  _script="${_script}"$'export MUSTER_PROJECT_DIR="$PWD"\n'
   _script="${_script}$(cat "$hook_file")"
 
   if [[ "$_REMOTE_AUTH_METHOD" == "password" ]]; then

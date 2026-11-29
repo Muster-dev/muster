@@ -450,19 +450,55 @@ _hook_has_shebang() {
   [[ "$_hdr" == "#!"* ]]
 }
 
+# Project root for a local hook: the directory above .muster/hooks/, else
+# the loaded muster.json's directory, else "" (prints an absolute path).
+_hook_project_root() {
+  local h="$1" r
+  [[ "$h" == /* ]] || h="${PWD}/${h}"
+  r="${h%/.muster/hooks/*}"
+  if [[ "$r" != "$h" && -d "$r" ]]; then
+    printf '%s' "$r"
+  elif [[ -n "${CONFIG_FILE:-}" ]]; then
+    (cd "$(dirname "$CONFIG_FILE")" 2>/dev/null && pwd)
+  fi
+}
+
+# Hooks always run from the project root with MUSTER_PROJECT_DIR exported
+# (docs/deploy/hooks.md), whatever directory muster was started in. Sets
+# _HOOK_RUN_PATH (absolute hook path) and _HOOK_RUN_PREV (dir to return to).
+# Usage: _hook_enter_root <hook>; …; _hook_leave_root
+_hook_enter_root() {
+  local _root
+  _HOOK_RUN_PREV="$PWD"
+  _HOOK_RUN_PATH="$1"
+  [[ "$_HOOK_RUN_PATH" == /* ]] || _HOOK_RUN_PATH="${PWD}/${_HOOK_RUN_PATH}"
+  _root=$(_hook_project_root "$_HOOK_RUN_PATH")
+  if [[ -n "$_root" ]]; then
+    export MUSTER_PROJECT_DIR="$_root"
+    cd "$_root" 2>/dev/null || true
+  fi
+}
+_hook_leave_root() {
+  cd "$_HOOK_RUN_PREV" 2>/dev/null || true
+}
+
 # Run a local hook directly when it is executable and starts with #!
-# (allowing Python/Node/etc. hooks), otherwise fall back to bash.
+# (allowing Python/Node/etc. hooks), otherwise fall back to bash. Runs from
+# the project root (_hook_enter_root).
 # Usage: _run_hook <hook> [args...]
 _run_hook() {
-  local _h="$1"
+  local _rc=0
+  _hook_enter_root "$1"
+  local _h="$_HOOK_RUN_PATH" _prev="$_HOOK_RUN_PREV"
   shift
   if _hook_has_shebang "$_h"; then
-    local _exec="$_h"
-    [[ "$_exec" != */* ]] && _exec="./${_exec}"
-    _hook_stdin_guard "$_exec" "$@"
+    _hook_stdin_guard "$_h" "$@" || _rc=$?
   else
-    _hook_stdin_guard bash "$_h" "$@"
+    _hook_stdin_guard bash "$_h" "$@" || _rc=$?
   fi
+  _HOOK_RUN_PREV="$_prev"
+  _hook_leave_root
+  return $_rc
 }
 
 # Run a command; without a TTY, give it /dev/null as stdin so a hook that
@@ -481,15 +517,18 @@ _hook_stdin_guard() {
 # external GNU timeout/gtimeout works properly.
 # Usage: _run_hook_with_timeout <timeout_secs> <hook> [args...]
 _run_hook_with_timeout() {
-  local _t="$1" _h="$2"
+  local _t="$1" _rc=0
+  _hook_enter_root "$2"
+  local _h="$_HOOK_RUN_PATH" _prev="$_HOOK_RUN_PREV"
   shift 2
   if _hook_has_shebang "$_h"; then
-    local _exec="$_h"
-    [[ "$_exec" != */* ]] && _exec="./${_exec}"
-    _run_with_timeout "$_t" "$_exec" "$@"
+    _run_with_timeout "$_t" "$_h" "$@" || _rc=$?
   else
-    _run_with_timeout "$_t" bash "$_h" "$@"
+    _run_with_timeout "$_t" bash "$_h" "$@" || _rc=$?
   fi
+  _HOOK_RUN_PREV="$_prev"
+  _hook_leave_root
+  return $_rc
 }
 
 # ── Hook timeout wrapper ──
@@ -564,6 +603,13 @@ _run_with_timeout() {
 
   wait "$_cmd_pid" 2>/dev/null
   local _rc=$?
+  # wait returns early (128+signal) when a trapped signal such as WINCH (a
+  # terminal resize) arrives while the hook still runs; keep waiting
+  # (127 = not our child any more: the PID was reaped and reused)
+  while (( _rc != 127 )) && kill -0 "$_cmd_pid" 2>/dev/null; do
+    wait "$_cmd_pid" 2>/dev/null
+    _rc=$?
+  done
 
   # Clean up watchdog
   kill "$_watchdog_pid" 2>/dev/null
@@ -627,6 +673,20 @@ _load_env_file() {
     fi
   fi
   _load_dotenv_vars "$env_file"
+  # A KUBECONFIG from .env is the fallback for services without k8s.kubeconfig
+  [[ -z "${_MUSTER_KC_ORIG:-}" ]] && _MUSTER_KC_ORIG="${KUBECONFIG-}"
+  return 0
+}
+
+# Print an `export KEY=value` line for a script that runs on another machine.
+# A KUBECONFIG starting with ~/ is expanded by the remote shell ($HOME there).
+# Usage: _env_export_line KEY VALUE
+_env_export_line() {
+  if [[ "$1" == "KUBECONFIG" && "$2" == \~/* ]]; then
+    printf 'export %s="$HOME"/%q\n' "$1" "${2:2}"
+  else
+    printf 'export %s=%q\n' "$1" "$2"
+  fi
 }
 
 # Export KEY=VALUE pairs from a dotenv file (existing vars win).

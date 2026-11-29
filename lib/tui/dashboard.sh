@@ -654,7 +654,11 @@ _dashboard_home() {
         done
         ;;
       __back__)
-        # ESC pressed — no-op on home screen, just redraw
+        # q quits; ESC is a no-op on the home screen, just redraw
+        if [[ "${MENU_KEY:-}" == "q" ]]; then
+          echo ""
+          exit 0
+        fi
         ;;
       *)
         # Must be a project selection — find matching ungrouped name
@@ -1185,8 +1189,12 @@ cmd_dashboard() {
     # shellcheck disable=SC2034
     MENU_TIMEOUT=0
 
-    # Escape from main menu returns to dashboard
+    # q quits; Escape from the main menu just redraws the dashboard
     if [[ "$MENU_RESULT" == "__back__" ]]; then
+      if [[ "${MENU_KEY:-}" == "q" ]]; then
+        echo ""
+        exit 0
+      fi
       continue
     fi
 
@@ -1293,7 +1301,7 @@ cmd_dashboard() {
             while IFS= read -r _rsvc; do
               [[ -n "$_rsvc" ]] && _rollback_svcs[${#_rollback_svcs[@]}]="$_rsvc"
             done < <(tail -n +"$(( _evt_before + 1 ))" "$_events_file" 2>/dev/null \
-              | jq -r 'select(.action=="deploy" and .status=="ok") | .service' 2>/dev/null \
+              | jq -r 'select(.action=="deploy" and (.status=="ok" or .status=="unhealthy")) | .service' 2>/dev/null \
               | sort -u)
 
             if [[ ${#_rollback_svcs[@]} -gt 0 ]]; then

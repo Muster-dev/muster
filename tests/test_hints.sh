@@ -56,6 +56,14 @@ echo ""
 echo "  Rules engine — exit codes"
 # ────────────────────────────────────────
 
+hints_match_text 'error: error loading config file "/home/me/kc": open /home/me/kc: permission denied' 1 api || true
+_test_eq "unreadable kubeconfig → k8s_kubeconfig_permission" "k8s_kubeconfig_permission" "$HINT_ID"
+_test_contains "names the kubeconfig file" "/home/me/kc (permission denied)" "$HINT_TITLE"
+hints_match_file "$FIX/k8s_kubeconfig_permission__k3s.log" 1 api || true
+_test_contains "k3s default explained" "k3s default, readable by root only" "$HINT_TITLE"
+_test_contains "suggests k8s.kubeconfig" "k8s" "$HINT_TRY"
+_test_contains "mentions the muster-agent unit" "muster-agent" "$HINT_TRY"
+
 hints_match_text "still waiting for rollout" 124 api || true
 _test_eq "exit 124 → deploy_timeout" "deploy_timeout" "$HINT_ID"
 hints_match_text "nothing useful" 127 api || true
@@ -122,6 +130,22 @@ _test_eq "timeout fix doubles deploy_timeout" "_hints_fix_timeout api 240" "$HIN
 (cd "$PROJ" && hints_run_fix --yes >/dev/null)
 _test_eq "deploy_timeout written" "240" "$(jq -r '.services.api.deploy_timeout' "$PROJ/muster.json")"
 
+# A built-in fix re-approves the muster.json it changed (only if approved before)
+printf '#!/usr/bin/env bash\necho ok\n' > "$PROJ/.muster/hooks/api/deploy.sh"
+(cd "$PROJ" && "$MUSTER_BIN" hooks approve --yes </dev/null >/dev/null 2>&1)
+hints_match_text "x" 124 api || true
+_out=$(cd "$PROJ" && hints_run_fix --yes 2>&1)
+_test_eq "fix raised deploy_timeout again" "480" "$(jq -r '.services.api.deploy_timeout' "$PROJ/muster.json")"
+_test_contains "says muster.json was re-approved" "Re-approved muster.json" "$_out"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" hooks status </dev/null 2>&1)
+_test_contains "muster.json still approved after the fix" "✓ muster.json" "$_out"
+jq '.services.api.name = "Edited by hand"' "$PROJ/muster.json" > "$PROJ/muster.json.tmp" && mv "$PROJ/muster.json.tmp" "$PROJ/muster.json"
+hints_match_text "x" 124 api || true
+_out=$(cd "$PROJ" && hints_run_fix --yes 2>&1)
+_test_not_contains "unapproved edit is not re-approved" "Re-approved" "$_out"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" hooks status </dev/null 2>&1)
+_test_contains "muster.json still needs approval" "muster.json — changed since approval" "$_out"
+
 # Health: wrong port (the service's PID listens elsewhere)
 sleep 300 &
 _fake_pid=$!
@@ -145,6 +169,32 @@ while IFS='|' read -r _id _t _try; do
   grep -q "^### \`${_id}\`" "$MUSTER_ROOT/docs/troubleshooting.md" 2>/dev/null || _missing_docs="${_missing_docs} ${_id}"
 done < <(hints_list_rules)
 _test_eq "every rule has a section in docs/troubleshooting.md" "" "${_missing_docs# }"
+
+# ────────────────────────────────────────
+echo ""
+echo "  Wrapping long hint lines (issue #23)"
+# ────────────────────────────────────────
+
+_wrap_out=$(
+  TERM_COLS=60 MUSTER_MINIMAL=false
+  HINT_ID=port_in_use HINT_DOCS="https://x" HINT_FIX_CMD=""
+  HINT_TITLE="Another process is already listening on the port this service wants to use"
+  HINT_TRY="Find the owner with: lsof -nP -iTCP:8080 -sTCP:LISTEN (or docker ps). Stop it, or change the port."
+  hints_print "  "
+)
+_too_long=$(printf '%s\n' "$_wrap_out" | awk 'length > 60' | head -1)
+_test_eq "no hint line is wider than the terminal" "" "$_too_long"
+_test_contains "Likely cause continues under its text" $'\n                port this' "$_wrap_out"
+_test_contains "Try continues under its text" $'\n       (or docker ps).' "$_wrap_out"
+_test_contains "the command after 'with:' stays on one line" "lsof -nP -iTCP:8080 -sTCP:LISTEN" "$_wrap_out"
+_wide=$(TERM_COLS=200; HINT_ID=x HINT_DOCS=x HINT_FIX_CMD="" HINT_TITLE="t" \
+  HINT_TRY="$(printf 'word%.0s ' $(seq 1 30))"; hints_print "")
+_too_long=$(printf '%s\n' "$_wide" | awk 'length > 80' | head -1)
+_test_eq "wraps at 80 columns on a wide terminal" "" "$_too_long"
+_min=$(MUSTER_MINIMAL=true TERM_COLS=40; HINT_ID=x HINT_DOCS=x HINT_FIX_CMD="" HINT_TITLE="t" \
+  HINT_TRY="$(printf 'word%.0s ' $(seq 1 30))"; hints_print "")
+_test_eq "--minimal output is not wrapped" "2" "$(printf '%s\n' "$_min" | wc -l | tr -d ' ')"
+_test_eq "glob characters are not expanded" "a * b" "$(_hints_wrap 0 0 'a * b')"
 
 # ────────────────────────────────────────
 echo ""
@@ -205,6 +255,28 @@ _out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || true
 _test_contains "explain skips a failure fixed by a later deploy" "Nothing to explain" "$_out"
 _out=$(cd "$PROJ" && "$MUSTER_BIN" explain api </dev/null 2>&1) || true
 _test_contains "explain <svc> still explains its recorded failure" "deploy failed" "$_out"
+
+# Same second, ordered by position in the events log (issue #21)
+cp "$FIX/port_in_use__docker.log" "$PROJ/.muster/logs/api-deploy-20260103-120000.log"
+_now_ts="$(date '+%Y-%m-%d %H:%M:%S')"
+_ok_line=$(printf '{"ts":"%s","service":"api","action":"deploy","status":"ok","commit":""}' "$_now_ts")
+# ok first, then the failure (seq = 1 line already in the log)
+printf '%s\n' "$_ok_line" > "$PROJ/.muster/logs/deploy-events.log"
+printf '%s|api|deploy|1|%s|port_in_use|1\n' "$(date +%s)" "$PROJ/.muster/logs/api-deploy-20260103-120000.log" > "$PROJ/.muster/logs/.last_failure"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || true
+_test_contains "failure after an ok deploy in the same second is explained" "Likely cause:" "$_out"
+# failure first (seq = 0), then the ok deploy in the same second
+printf '%s|api|deploy|1|%s|port_in_use|0\n' "$(date +%s)" "$PROJ/.muster/logs/api-deploy-20260103-120000.log" > "$PROJ/.muster/logs/.last_failure"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || true
+_test_contains "ok deploy after a failure in the same second fixes it" "Nothing to explain" "$_out"
+# an unhealthy deploy after the failure does not fix it
+printf '{"ts":"%s","service":"api","action":"deploy","status":"unhealthy","commit":"","health":"unhealthy"}\n' "$_now_ts" > "$PROJ/.muster/logs/deploy-events.log"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || true
+_test_contains "unhealthy deploy does not count as a fix" "Likely cause:" "$_out"
+# hints_record_failure writes the events line count
+_seq=$(cd "$PROJ" && MUSTER_ROOT="$MUSTER_ROOT" bash -c 'source "$MUSTER_ROOT/lib/core/colors.sh"; source "$MUSTER_ROOT/lib/core/logger.sh"; source "$MUSTER_ROOT/lib/core/hints.sh"
+  _hints_project_dir() { pwd; }; hints_record_failure api deploy 1 /x.log; cut -d"|" -f7 .muster/logs/.last_failure')
+_test_eq "hints_record_failure records the events line count" "1" "$_seq"
 rm -f "${PROJ:?}/.muster/logs/"*.log "${PROJ:?}/.muster/logs/.last_failure"
 
 _out=$(cd "$PROJ" && "$MUSTER_BIN" explain --log "$FIX/disk_full__build.log" --fix </dev/null 2>&1) || true

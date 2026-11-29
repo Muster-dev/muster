@@ -4,6 +4,9 @@
 # Falls back to numbered input when MUSTER_MINIMAL=true
 
 MENU_RESULT=""
+# "q" when the menu was left with q/Q (MENU_RESULT is "__back__" for both
+# q and Esc); top-level screens use it to quit
+MENU_KEY=""
 
 # Optional per-call settings (reset after each menu_select):
 #   MENU_REMEMBER=key     remember the chosen label per project (.muster/.menu_state)
@@ -71,6 +74,7 @@ _menu_read_key() {
 # Usage: menu_select_desc "title" "label1" "desc1" "label2" "desc2" ...
 # Descriptions appear below the options in a dim box
 menu_select_desc() {
+  MENU_KEY=""
   if [[ ! -t 0 ]]; then
     _menu_need_tty "$1"
     return 1
@@ -193,6 +197,8 @@ menu_select_desc() {
         (( selected < count - 1 )) && selected=$((selected + 1))
         ;;
       $'\x1b'|'q'|'Q')
+        # shellcheck disable=SC2034  # read by callers (dashboard q = quit)
+        [[ "$REPLY" == [qQ] ]] && MENU_KEY="q"
         _msd_clear
         tput cnorm
         MENU_RESULT="__back__"
@@ -217,6 +223,7 @@ menu_select_desc() {
 }
 
 menu_select() {
+  MENU_KEY=""
   if [[ ! -t 0 ]]; then
     _menu_need_tty "$1"
     MENU_REMEMBER=""
@@ -265,7 +272,7 @@ menu_select() {
     local _choice
     read -r _choice
     _choice="${_choice:-$(( selected + 1 ))}"
-    case "$_choice" in q|Q) MENU_RESULT="__back__"; return 0 ;; esac
+    case "$_choice" in q|Q) MENU_RESULT="__back__"; MENU_KEY="q"; return 0 ;; esac
     # Validate
     if [[ "$_choice" =~ ^[0-9]+$ ]] && (( _choice >= 1 && _choice <= count )); then
       MENU_RESULT="${options[$(( _choice - 1 ))]}"
@@ -352,6 +359,8 @@ menu_select() {
         (( selected < count - 1 )) && selected=$((selected + 1))
         ;;
       $'\x1b'|'q'|'Q')
+        # shellcheck disable=SC2034  # read by callers (dashboard q = quit)
+        [[ "$REPLY" == [qQ] ]] && MENU_KEY="q"
         _menu_clear
         tput cnorm
         MENU_RESULT="__back__"

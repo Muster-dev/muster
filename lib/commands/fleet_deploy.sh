@@ -586,7 +586,7 @@ _fleet_deploy_push() {
     _cred_env=$(cred_env_for_service "$svc")
     [[ -n "$_cred_env" ]] && env_lines="${_cred_env}"
     local _k8s_env
-    _k8s_env=$(k8s_env_for_service "$svc")
+    _k8s_env=$(k8s_env_for_service "$svc" remote)
     if [[ -n "$_k8s_env" ]]; then
       [[ -n "$env_lines" ]] && env_lines="${env_lines}
 ${_k8s_env}"
@@ -869,7 +869,7 @@ _fleet_deploy_parallel() {
             _ce=$(cred_env_for_service "$_svc")
             [[ -n "$_ce" ]] && _env="$_ce"
             local _ke
-            _ke=$(k8s_env_for_service "$_svc")
+            _ke=$(k8s_env_for_service "$_svc" remote)
             if [[ -n "$_ke" ]]; then
               [[ -n "$_env" ]] && _env="${_env}
 ${_ke}"

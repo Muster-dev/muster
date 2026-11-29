@@ -172,5 +172,6 @@ _dn=$(printf '%s\n' "$_dh" | sed -n '/^Categories:/,/^$/p' | grep -c '^  [A-Z]')
 _test_contains "doctor --help: category count matches the list" "across $(( _dn - 1 )) categories" "$_dh"
 _test_contains "auth --help: logs is a read-scope command" "read     View status, history, logs" "$("$M" auth --help)"
 _test_contains "setup --help documents --cmd" "--cmd <spec>" "$("$M" setup --help)"
+_test_contains "setup --help documents --deploy-cmd" "--deploy-cmd <spec>" "$("$M" setup --help)"
 
 _test_summary

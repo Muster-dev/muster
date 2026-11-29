@@ -419,6 +419,7 @@ def rules($x; $f; $g):
 | ($facts // {}) as $facts
 | ([$ev[] | select(type == "object" and (.service | type) == "string" and (.ts | type) == "string")
     | . + {e: (.ts | epoch)} | select(.e != null and .e <= $nowe + 3600)
+    | (if .status == "unhealthy" then . + {status: "failed", failed_phase: "health"} else . end)
     | select((.service | startswith("fleet:")) | not)] | sort_by(.e)) as $all
 | ([$all[] | select(.e >= $from and .action == "deploy") | .service] | unique
     | map(select($svc == "" or . == $svc))) as $svcs

@@ -509,6 +509,92 @@ _cloud_agent_background() {
   return 0
 }
 
+# Kubeconfig the agent should use: the project's k8s.kubeconfig (top level,
+# else the first service that sets one), else this shell's $KUBECONFIG.
+# Printed with ~ expanded (systemd doesn't expand it). Empty when neither.
+# Usage: _cloud_agent_kubeconfig [project_dir]
+_cloud_agent_kubeconfig() {
+  local project="${1:-}" kc="" cfg=""
+  if [[ -n "$project" ]]; then
+    if [[ -f "$project/muster.json" ]]; then
+      cfg="$project/muster.json"
+    elif [[ -f "$project/deploy.json" ]]; then
+      cfg="$project/deploy.json"
+    fi
+  fi
+  if [[ -n "$cfg" ]] && has_cmd jq; then
+    kc=$(jq -r '(.k8s.kubeconfig? // "") as $t
+      | if $t != "" then $t
+        else ([(.services // {})[] | .k8s.kubeconfig? // empty | select(type == "string" and . != "")] | first // "")
+        end' "$cfg" 2>/dev/null)
+    [[ -n "$kc" ]] && kc=$(_k8s_expand_kubeconfig "$kc")
+  fi
+  [[ -z "$kc" ]] && kc="${KUBECONFIG:-}"
+  printf '%s' "$kc"
+}
+
+# Give a systemd muster-agent service the kubeconfig (a drop-in with
+# Environment=KUBECONFIG=…), so Fleet Cloud logs/status/deploys reach the
+# cluster: systemd starts the agent with an empty environment.
+# Writes it when the user agrees (or --yes); otherwise prints how.
+# Usage: _cloud_agent_kubeconfig_dropin kubeconfig user_service(true|false) yes tty
+_cloud_agent_kubeconfig_dropin() {
+  local kc="$1" user_service="$2" yes="$3" tty="$4"
+  [[ -n "$kc" ]] || return 0
+  if [[ "$kc" == *[[:cntrl:]]* || "$kc" == *'"'* || "$kc" == *'\'* ]]; then
+    warn "KUBECONFIG contains characters a systemd unit can't hold — set it for muster-agent by hand"
+    return 0
+  fi
+  local dir sudo_cmd="" sysctl="systemctl"
+  if [[ "$user_service" == "true" ]]; then
+    dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/muster-agent.service.d"
+    sysctl="systemctl --user"
+  else
+    dir="${MUSTER_SYSTEMD_DIR:-/etc/systemd/system}/muster-agent.service.d"
+    if [[ "$(id -u 2>/dev/null)" != "0" && ! -w "$(dirname "$dir")" ]]; then
+      has_cmd sudo && sudo_cmd="sudo"
+    fi
+  fi
+  local file="${dir}/kubeconfig.conf"
+  local body
+  body=$(printf '[Service]\nEnvironment="KUBECONFIG=%s"\n' "$kc")
+  echo ""
+  info "muster-agent runs without your shell's environment, so it needs KUBECONFIG=${kc}"
+  local doit=false
+  if [[ "$yes" == "true" ]]; then
+    doit=true
+  elif [[ "$tty" == "true" ]]; then
+    _cloud_confirm "Write ${file} for the agent?" y && doit=true
+  fi
+  if [[ "$doit" == "true" ]]; then
+    local wrc=0
+    if [[ -n "$sudo_cmd" ]]; then
+      $sudo_cmd mkdir -p "$dir" && printf '%s\n' "$body" | $sudo_cmd tee "$file" >/dev/null || wrc=$?
+    else
+      mkdir -p "$dir" && printf '%s\n' "$body" > "$file" || wrc=$?
+    fi
+    if ((wrc == 0)); then
+      # (tests point MUSTER_SYSTEMD_DIR / MUSTER_SERVICE_MANAGER at fakes)
+      if [[ -z "${MUSTER_SYSTEMD_DIR:-}" && -z "${MUSTER_SERVICE_MANAGER:-}" ]]; then
+        $sudo_cmd $sysctl daemon-reload >/dev/null 2>&1 || true
+        $sudo_cmd $sysctl restart muster-agent >/dev/null 2>&1 || true
+      fi
+      ok "Wrote ${file} (KUBECONFIG for muster-agent)"
+      [[ -r "${kc%%:*}" ]] || warn "${kc%%:*} isn't readable by you — make sure the agent's user can read it"
+      return 0
+    fi
+    warn "Couldn't write ${file}"
+  fi
+  printf '  %bTo give it to the agent, create %s with:%b\n' "$DIM" "$file" "$RESET"
+  printf '%s\n' "$body" | while IFS= read -r l; do printf '      %s\n' "$l"; done
+  if [[ "$user_service" == "true" ]]; then
+    printf '  %bthen: systemctl --user daemon-reload && systemctl --user restart muster-agent%b\n' "$DIM" "$RESET"
+  else
+    printf '  %bthen: sudo systemctl daemon-reload && sudo systemctl restart muster-agent%b\n' "$DIM" "$RESET"
+  fi
+  return 0
+}
+
 _cloud_connect() {
   local name="" project="" relay="" service="" yes=false update=false user_service=false
   while [[ $# -gt 0 ]]; do
@@ -541,7 +627,9 @@ _cloud_connect() {
         echo "  --user-service     Install a per-user service instead (no sudo)"
         echo "  --no-service       Don't install a service"
         echo "  --update           Reinstall muster-agent even if it is installed"
-        echo "  --yes, -y          Don't ask before installing muster-agent"
+        echo "  --yes, -y          Don't ask before installing muster-agent. Without"
+        echo "                     systemd/launchd it also starts the agent in the"
+        echo "                     background (~/.muster/muster-agent.log)"
         return 0
         ;;
       *)
@@ -653,6 +741,11 @@ _cloud_connect() {
       else
         service="no"
       fi
+    elif [[ "$yes" == "true" && -z "$manager" ]]; then
+      # --yes without a terminal or a service manager (containers, minimal
+      # VMs): start the agent in the background like the interactive
+      # answer would, so scripted setups come online (issue #26)
+      service="yes"
     else
       service="no"
     fi
@@ -672,10 +765,16 @@ _cloud_connect() {
       sudo "$agent" install-service || src=$?
     else
       "$agent" install-service --user || src=$?
+      user_service=true
     fi
     if ((src == 0)); then
       running=true
       ok "muster-agent service installed"
+      # Kubernetes: systemd gives the agent no KUBECONFIG (k3s's default
+      # /etc/rancher/k3s/k3s.yaml is root-only) — offer a drop-in
+      if [[ "$manager" == "systemd" ]]; then
+        _cloud_agent_kubeconfig_dropin "$(_cloud_agent_kubeconfig "$project")" "$user_service" "$yes" "$tty"
+      fi
     else
       warn "Service install failed — starting muster-agent in the background instead."
       printf '  %bFor a boot service later: muster-agent install-service --user%b\n' "$DIM" "$RESET"

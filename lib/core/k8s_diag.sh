@@ -12,13 +12,18 @@ source "$MUSTER_ROOT/lib/core/engine.sh"
 # Usage: _diag_run_kubectl "svc" "kubectl command string"
 _diag_run_kubectl() {
   local svc="$1" cmd="$2"
+  # k8s.kubeconfig from muster.json (as written remotely, ~ expanded locally)
+  local kc
   if remote_is_enabled "$svc"; then
+    kc=$(k8s_kubeconfig_raw "$svc")
+    [[ -n "$kc" ]] && cmd="$(_env_export_line KUBECONFIG "$kc")
+${cmd}"
     _remote_load_config "$svc"
     _remote_build_opts
     # shellcheck disable=SC2086
     printf '%s\n' "$cmd" | ssh $_SSH_OPTS "${_REMOTE_USER}@${_REMOTE_HOST}" "bash -s" 2>/dev/null
   else
-    bash -c "$cmd" 2>/dev/null
+    k8s_kc_run "$svc" bash -c "$cmd" 2>/dev/null
   fi
 }
 

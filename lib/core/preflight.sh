@@ -125,16 +125,58 @@ _pf_check_tools() {
   fi
 }
 
+# One pass per kubeconfig the selected services use (k8s.kubeconfig in
+# muster.json; services without one share the inherited KUBECONFIG).
 _pf_check_k8s() {
   local dir="$1"; shift
-  local ctx
-  ctx=$(kubectl config current-context 2>/dev/null)
+  local svc kc kcs="" nl=$'\n'
+  for svc in "$@"; do
+    kc=$(k8s_kubeconfig_for_service "$svc")
+    [[ "${nl}${kcs}" == *"${nl}=${kc}${nl}"* ]] || kcs="${kcs}=${kc}${nl}"
+  done
+  [[ -z "$kcs" ]] && kcs="=${nl}"
+  local line group
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    kc="${line#=}"
+    group=()
+    for svc in "$@"; do
+      [[ "$(k8s_kubeconfig_for_service "$svc")" == "$kc" ]] && group[${#group[@]}]="$svc"
+    done
+    _PF_KC="$kc"
+    _pf_check_k8s_one "$dir" ${group[@]+"${group[@]}"}
+  done <<< "$kcs"
+  _PF_KC=""
+}
+
+# kubectl with the kubeconfig of the group being checked (_PF_KC)
+_PF_KC=""
+_pf_kubectl() {
+  if [[ -n "$_PF_KC" ]]; then
+    ( export KUBECONFIG="$_PF_KC"; _run_with_timeout 10 kubectl "$@" )
+  else
+    _run_with_timeout 10 kubectl "$@"
+  fi
+}
+
+_pf_check_k8s_one() {
+  local dir="$1"; shift
+  local ctx cerr=""
+  local kcnote=""
+  [[ -n "$_PF_KC" ]] && kcnote=" (kubeconfig ${_PF_KC})"
+  if ! cerr=$(_pf_kubectl config current-context 2>&1 >/dev/null); then
+    if hints_match_text "$cerr" "" "" && [[ "$HINT_ID" == "k8s_kubeconfig_permission" ]]; then
+      _pf_add block k8s_kubeconfig_permission "${HINT_TITLE} ${HINT_TRY}"
+      return 0
+    fi
+  fi
+  ctx=$(_pf_kubectl config current-context 2>/dev/null)
   if [[ -z "$ctx" ]]; then
-    _pf_add block k8s_context "kubectl has no current context — pick one: kubectl config use-context <name>"
+    _pf_add block k8s_context "kubectl has no current context${kcnote} — pick one: kubectl config use-context <name>"
     return 0
   fi
   local out=""
-  if ! out=$(_run_with_timeout 10 kubectl version --request-timeout=5s 2>&1 >/dev/null); then
+  if ! out=$(_pf_kubectl version --request-timeout=5s 2>&1 >/dev/null); then
     if hints_match_text "$out" "" "" && [[ "$HINT_ID" == k8s_* ]]; then
       _pf_add block "$HINT_ID" "Kubernetes (context ${ctx}): ${HINT_TITLE}"
     else
@@ -152,7 +194,7 @@ _pf_check_k8s() {
     [[ "$seen" == *" ${ns} "* ]] && continue
     seen="${seen}${ns} "
     local nout=""
-    if ! nout=$(_run_with_timeout 8 kubectl get namespace "$ns" --request-timeout=5s 2>&1 >/dev/null); then
+    if ! nout=$(_pf_kubectl get namespace "$ns" --request-timeout=5s 2>&1 >/dev/null); then
       if printf '%s' "$nout" | grep -qi 'not found'; then
         if [[ "$ns" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]; then
           _pf_add block k8s_namespace "Namespace '${ns}' doesn't exist in context '${ctx}' — create it: kubectl create namespace ${ns}" \
@@ -386,11 +428,44 @@ _pf_check_ssh() {
   done
 }
 
+# Hooks that call sudo, with no terminal for its password prompt (CI, the
+# Fleet Cloud agent, scripts). Only warns: the hook may not reach that line.
+# Skipped when sudo works without a password (sudo -n true), or when the
+# user has a NOPASSWD rule (sudo -n -l lists one): a narrow rule for exact
+# commands doesn't make "sudo -n true" pass.
+_pf_check_sudo() {
+  local dir="$1"; shift
+  [[ -t 0 && "${MUSTER_NONINTERACTIVE:-}" != "1" ]] && return 0
+  has_cmd sudo || return 0
+  local svc files f checked=false sudo_ok=false
+  for svc in "$@"; do
+    declare -F remote_is_enabled >/dev/null 2>&1 && remote_is_enabled "$svc" && continue
+    files=()
+    for f in "${dir}/.muster/hooks/${svc}"/*.sh "${dir}/.muster/hooks/${svc}/justfile"; do
+      [[ -f "$f" ]] && files[${#files[@]}]="$f"
+    done
+    (( ${#files[@]} > 0 )) || continue
+    # sudo as a command word, on lines that aren't comments
+    grep -hv '^[[:space:]]*#' "${files[@]}" 2>/dev/null \
+      | grep -Eq '(^|[;&|(`[:space:]])sudo([[:space:]]|$)' || continue
+    if [[ "$checked" != "true" ]]; then
+      checked=true
+      if sudo -n true </dev/null >/dev/null 2>&1 \
+        || sudo -n -l </dev/null 2>/dev/null | grep -q 'NOPASSWD'; then
+        sudo_ok=true
+      fi
+    fi
+    [[ "$sudo_ok" == "true" ]] && return 0
+    _pf_add warn sudo_noninteractive "${svc}: hooks use sudo, but sudo needs a password and there's no terminal — allow the exact commands with NOPASSWD instead (docs/deploy/hooks.md#hooks-that-need-sudo)"
+  done
+}
+
 # Run every check. Args: project_dir service...
 _preflight_collect() {
   local dir="$1"; shift
   _pf_reset
   _pf_check_hooks "$dir" "$@"
+  _pf_check_sudo "$dir" "$@"
   _pf_check_tools "$dir" "$@"
   _pf_check_disk "$dir"
   _pf_check_ports "$dir" "$@"

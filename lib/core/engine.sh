@@ -15,6 +15,14 @@ _JSON_CR=$'\r'
 # backslash, quote, \t \r \n and ESC are escaped; any other control
 # character is dropped (they have no meaning in a log line).
 _json_esc() {
+  _json_esc_v "$1"
+  printf '%s' "$_JSON_ESC"
+}
+
+# Same escaping into $_JSON_ESC, with no subshell (for hot loops).
+# Call directly (not in $(...)).
+_JSON_ESC=""
+_json_esc_v() {
   local s="$1"
   s=${s//\\/\\\\}
   s=${s//\"/\\\"}
@@ -25,12 +33,24 @@ _json_esc() {
   case "$s" in
     *[[:cntrl:]]*) s=$(printf '%s' "$s" | LC_ALL=C tr -d '\000-\037\177') ;;
   esac
-  printf '%s' "$s"
+  _JSON_ESC="$s"
 }
 
 # Print a JSON string literal (with quotes)
 _json_str() {
   printf '"%s"' "$(_json_esc "$1")"
+}
+
+# A JSON string literal (with quotes) into $_JSON_Q, or null when empty and
+# a second argument "null" is given. No subshell; call directly.
+_JSON_Q=""
+_json_str_v() {
+  if [[ "${2:-}" == "null" && ( -z "$1" || "$1" == "null" ) ]]; then
+    _JSON_Q="null"
+    return 0
+  fi
+  _json_esc_v "$1"
+  _JSON_Q="\"${_JSON_ESC}\""
 }
 
 # Print a JSON string literal, or null when empty / "null"
@@ -166,7 +186,13 @@ _engine_run_script() {
     _remote_build_opts
     remote_exec_stdout "$svc" "$script" "$env_lines"
   else
-    (cd "$(dirname "$CONFIG_FILE")" && bash "$script")
+    (
+      local _k _v
+      while IFS='=' read -r _k _v; do
+        [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && export "$_k=$_v"
+      done <<< "$env_lines"
+      cd "$(dirname "$CONFIG_FILE")" && export MUSTER_PROJECT_DIR="$PWD" && bash "$script"
+    )
   fi
 }
 

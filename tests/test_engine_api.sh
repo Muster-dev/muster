@@ -49,7 +49,15 @@ _test_eq "redis role" "infra" "$(printf '%s' "$out" | jq -r '.services[] | selec
 _test_eq "redis uses infra hook template" "compose/infra" "$(printf '%s' "$out" | jq -r '.services[] | select(.key=="redis") | .hooks_template')"
 _test_eq "api health" "tcp:8080" "$(printf '%s' "$out" | jq -r '.services[] | select(.key=="api") | "\(.health.type):\(.health.port)"')"
 _test_contains "api source files include its Dockerfile" "api/Dockerfile" "$(printf '%s' "$out" | jq -r '.services[] | select(.key=="api") | .source_files | join(",")')"
+_test_eq "no deploy scripts → empty deploy_scripts" "0" "$(printf '%s' "$out" | jq '.deploy_scripts | length')"
 _test "nothing written" bash -c '[[ ! -e "$1/muster.json" && ! -d "$1/.muster" ]]' _ "$TMP/scan"
+printf 'deploy:\n\techo deploying\n' > "$TMP/scan/Makefile"
+out=$("$M" setup --scan --dry-run --json --path "$TMP/scan" 2>/dev/null)
+rm -f "$TMP/scan/Makefile"
+_test_eq "Makefile deploy target in deploy_scripts" "Makefile|make deploy" \
+  "$(printf '%s' "$out" | jq -r '.deploy_scripts[0] | "\(.file)|\(.command)"')"
+_test_contains "deploy_scripts carries the --deploy-cmd suggestion" '--deploy-cmd api="make deploy"' \
+  "$(printf '%s' "$out" | jq -r '.deploy_scripts[0].suggestion')"
 out=$(MUSTER_TOKEN="" "$M" setup --scan --dry-run --json --path "$TMP/scan" 2>&1) && rc=0 || rc=$?
 _test_eq "needs a token" "1" "$rc"
 
@@ -68,6 +76,12 @@ _test_eq "state changed" "changed" "$(printf '%s' "$out" | jq -r '.files[] | sel
 _test_eq "untouched hook approved" "approved" "$(printf '%s' "$out" | jq -r '.files[] | select(.key=="web/health.sh") | .state')"
 _test "approved_at set" bash -c 'printf "%s" "$1" | jq -e ".files[] | select(.key==\"web/health.sh\") | .approved_at | test(\"T\")" >/dev/null' _ "$out"
 _test_eq "config entry" "approved" "$(printf '%s' "$out" | jq -r .config.state)"
+_test_eq "service hooks are not shared" "false" "$(printf '%s' "$out" | jq '[.files[].shared] | any')"
+printf 'X=1\n' > .muster/hooks/_common.sh
+out=$("$M" hooks status --json 2>/dev/null)
+_test_eq "shared file listed as new" "new|true|null" "$(printf '%s' "$out" | jq -r '.files[] | select(.key=="_shared/_common.sh") | "\(.state)|\(.shared)|\(.service)"')"
+_test_contains "shared file is pending" "_shared/_common.sh" "$(printf '%s' "$out" | jq -c .pending)"
+rm -f .muster/hooks/_common.sh
 out=$("$M" hooks approve --json 2>&1) && rc=0 || rc=$?
 _test_eq "approve --json without --yes refused" "1" "$rc"
 _test_contains "says why" "confirmation_required" "$out"
@@ -200,6 +214,45 @@ _test_eq "docker stack uses docker logs --tail" "docker logs --tail 7 workerctr"
 out=$("$M" logs api --tail x 2>&1) && rc=0 || rc=$?
 _test_eq "bad --tail exits 1" "1" "$rc"
 
+# k8s service: your logs hook wins over muster's own kubectl (#17), and
+# k8s.kubeconfig reaches both the hook and muster's kubectl (#18)
+echo "  logs --tail on k8s (hook, kubeconfig)"
+cp muster.json "$TMP/muster.json.bak"
+cp .muster/hooks/api/logs.sh "$TMP/api-logs.bak"
+mkdir -p "$TMP/kbin"
+printf '#!/usr/bin/env bash\necho "kubectl $* KUBECONFIG=${KUBECONFIG:-unset}"\n' > "$TMP/kbin/kubectl"
+chmod +x "$TMP/kbin/kubectl"
+jq '.services.api.k8s = {"deployment":"api-dep","namespace":"ns1","kubeconfig":"~/kc/config"}' "$TMP/muster.json.bak" > muster.json
+printf '#!/usr/bin/env bash\necho "tail=$MUSTER_LOGS_TAIL follow=$MUSTER_LOGS_FOLLOW ns=$MUSTER_K8S_NAMESPACE kc=$KUBECONFIG"\n' > .muster/hooks/api/logs.sh
+out=$(PATH="$TMP/kbin:$PATH" "$M" logs api --tail 4 --json 2>/dev/null) && rc=0 || rc=$?
+_test "every line is JSON" _all_json "$out"
+_test_eq "k8s: logs hook is used" "hook" "$(printf '%s\n' "$out" | jq -r 'select(.event=="end") | .source')"
+_test_eq "k8s: hook gets tail/follow, k8s env and the kubeconfig" "tail=4 follow=0 ns=ns1 kc=${HOME}/kc/config" \
+  "$(printf '%s\n' "$out" | jq -r 'select(.event=="log") | .line')"
+out=$(PATH="$TMP/kbin:$PATH" "$M" logs api --tail 4 2>/dev/null)
+_test_eq "k8s: hook without --json prints raw lines" "tail=4 follow=0 ns=ns1 kc=${HOME}/kc/config" "$out"
+printf '#!/usr/bin/env bash\necho "error: open /etc/rancher/k3s/k3s.yaml: permission denied"\nexit 1\n' > .muster/hooks/api/logs.sh
+out=$(PATH="$TMP/kbin:$PATH" "$M" logs api --tail 4 --json 2>/dev/null) && rc=0 || rc=$?
+_test_eq "k8s: a hook that fails fast reports its exit code" "1|1" "${rc}|$(printf '%s\n' "$out" | jq -r 'select(.event=="end") | .exit_code')"
+# The hook muster generated (unedited) runs the same kubectl: use it directly
+printf 'api/logs.sh %s\n' "$(cksum < .muster/hooks/api/logs.sh | awk '{print $1"-"$2}')" >> .muster/.template_hashes
+out=$(PATH="$TMP/kbin:$PATH" "$M" logs api --tail 3 --json 2>/dev/null)
+_test_eq "k8s: unedited generated hook → kubectl" "kubectl" "$(printf '%s\n' "$out" | jq -r 'select(.event=="end") | .source')"
+_test_eq "k8s: muster's kubectl gets k8s.kubeconfig" "kubectl logs deployment/api-dep -n ns1 --all-containers --tail=3 KUBECONFIG=${HOME}/kc/config" \
+  "$(printf '%s\n' "$out" | jq -r 'select(.event=="log") | .line')"
+sed -i.bak '/^api\/logs.sh /d' .muster/.template_hashes && rm -f .muster/.template_hashes.bak
+chmod -x .muster/hooks/api/logs.sh
+jq '.services.api.k8s = {"deployment":"api-dep","namespace":"ns1"}' "$TMP/muster.json.bak" > muster.json
+out=$(KUBECONFIG=/env/kc PATH="$TMP/kbin:$PATH" "$M" logs api --tail 2 --json 2>/dev/null)
+_test_eq "k8s: no hook → kubectl, inherited KUBECONFIG is the fallback" "kubectl|kubectl logs deployment/api-dep -n ns1 --all-containers --tail=2 KUBECONFIG=/env/kc" \
+  "$(printf '%s\n' "$out" | jq -r 'select(.event=="log") | "\(.source)|\(.line)"')"
+jq '.k8s = {"kubeconfig":"/top/kc"} | .services.api.k8s = {"deployment":"api-dep","namespace":"ns1"}' "$TMP/muster.json.bak" > muster.json
+out=$(KUBECONFIG=/env/kc PATH="$TMP/kbin:$PATH" "$M" logs api --tail 2 --json 2>/dev/null)
+_test_contains "k8s: top-level k8s.kubeconfig wins over the environment" "KUBECONFIG=/top/kc" "$(printf '%s\n' "$out" | jq -r 'select(.event=="log") | .line')"
+cp "$TMP/muster.json.bak" muster.json
+cp "$TMP/api-logs.bak" .muster/hooks/api/logs.sh
+chmod +x .muster/hooks/api/logs.sh
+
 # ── status --json ──
 echo "  status --json"
 out=$(MUSTER_TOKEN="$R" "$M" status --json 2>/dev/null)
@@ -258,6 +311,22 @@ rm -f remotes.json
 out=$(PATH="$(_path_without muster-tunnel "$TMP/shadow")" "$M" cloud status --json 2>/dev/null)
 _test_eq "cloud status" "false|false|false" "$(printf '%s' "$out" | jq -r '"\(.logged_in)|\(.relay_reachable)|\(.tunnel_installed)"')"
 
+# ── unhealthy rolling deploy (issue #21) ──
+echo "  unhealthy deploy is not logged ok"
+jq '.services.api.health = {"type":"command","command":"false","enabled":true}' muster.json > m.tmp && mv m.tmp muster.json
+printf '#!/usr/bin/env bash\nexit 1\n' > .muster/hooks/api/health.sh
+chmod +x .muster/hooks/api/health.sh
+"$M" hooks approve --yes --json >/dev/null 2>&1
+rm -f .muster/logs/.last_failure
+out=$("$M" deploy --json api 2>/dev/null) || true
+_test_eq "health event unhealthy" "unhealthy" "$(printf '%s\n' "$out" | jq -r 'select(.event=="health" and .status!="checking") | .status')"
+last=$(grep '"action":"deploy"' .muster/logs/deploy-events.log | tail -1)
+_test_eq "history status unhealthy, health unhealthy" "unhealthy|unhealthy" "$(printf '%s' "$last" | jq -r '"\(.status)|\(.health)"')"
+_test_eq "history --json shows unhealthy" "unhealthy" "$("$M" history api --json 2>/dev/null | jq -r '[.[] | select(.action=="deploy")] | last | .status')"
+out=$(MUSTER_TOKEN="" "$M" explain --json 2>/dev/null) || true
+_test_eq "explain finds the health failure in the same second" "api" "$(printf '%s' "$out" | jq -r .service)"
+jq '.services.api.health.enabled = false' muster.json > m.tmp && mv m.tmp muster.json
+"$M" hooks approve --yes --json >/dev/null 2>&1
 
 # ── explain --json / verify --json (local, not token-gated) ──
 echo "  explain --json / verify --json"

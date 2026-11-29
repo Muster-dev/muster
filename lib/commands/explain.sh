@@ -96,13 +96,14 @@ cmd_explain() {
       # Recorded failure (deploy/rollback/health) from this machine
       local recorded=false
       if [[ -f "${logs}/.last_failure" ]]; then
-        local _ts _svc _act _rc _log _hid
-        IFS='|' read -r _ts _svc _act _rc _log _hid < "${logs}/.last_failure"
+        local _ts _svc _act _rc _log _hid _seq _rest
+        IFS='|' read -r _ts _svc _act _rc _log _hid _seq _rest < "${logs}/.last_failure"
         if [[ -z "$svc" || "$svc" == "$_svc" ]]; then
           # With no service named, a failure fixed by a later successful
-          # deploy is no longer something to explain
+          # deploy is no longer something to explain (ordered by position
+          # in the events log, not one-second timestamps)
           if [[ -n "$svc" || ! "$_ts" =~ ^[0-9]+$ ]] \
-            || (( $(_next_step_last_ok "${logs}/deploy-events.log" "$_svc") < _ts )); then
+            || ! _next_step_failure_fixed "${logs}/deploy-events.log" "$_svc" "$_ts" "$_seq"; then
             svc="$_svc" action="$_act" when="$_ts" recorded_hint="$_hid" recorded=true
             [[ -z "$rc" ]] && rc="$_rc"
             [[ -f "$_log" ]] && log_file="$_log"

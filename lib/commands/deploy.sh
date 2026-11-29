@@ -386,7 +386,7 @@ ${extra}"
   _perf_scan_log "$_DRH_LOG"
   while IFS='=' read -r _ek _ev; do
     [[ -z "$_ek" ]] && continue
-    unset "$_ek"
+    _hook_env_unset "$_ek"
   done <<< "$extra"
   [[ -n "$_saved_dep" ]] && export MUSTER_K8S_DEPLOYMENT="$_saved_dep"
   if (( rc != 0 )) && [[ -f "$_DRH_LOG" ]]; then
@@ -408,10 +408,14 @@ ${extra}"
 # Write the "deploy ok" event for a rolling deploy once — after the health
 # check (so it carries the health timing) and before any menu or prompt.
 # Reads the caller's svc/_git_sha/_svc_version/_ok_logged.
+# A deploy whose health check ended unhealthy is logged with status
+# "unhealthy" (not "ok"), so it never counts as a good deploy.
 _deploy_ok_event() {
   [[ "${_ok_logged:-false}" == "true" ]] && return 0
   _ok_logged=true
-  _history_log_event "$svc" "deploy" "ok" "${_git_sha:-}" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
+  local _st="ok"
+  [[ "${_PERF_HEALTH_STATUS:-}" == "unhealthy" ]] && _st="unhealthy"
+  _history_log_event "$svc" "deploy" "$_st" "${_git_sha:-}" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
 }
 
 # Deploy one service with blue-green / canary. Uses the caller's loop
@@ -552,12 +556,12 @@ _deploy_rollout_one() {
 
   while IFS='=' read -r _ek _ev; do
     [[ -z "$_ek" ]] && continue
-    unset "$_ek"
+    _hook_env_unset "$_ek"
   done <<< "$_k8s_env_lines"
   if [[ -n "$_cred_env_lines" ]]; then
     while IFS='=' read -r _ek _ev; do
       [[ -z "$_ek" ]] && continue
-      unset "$_ek"
+      _hook_env_unset "$_ek"
     done <<< "$_cred_env_lines"
   fi
   _service_lock_release "$project_dir" "$svc"
@@ -1352,12 +1356,16 @@ ${_k8s_env_lines}"
             printf '{"event":"health","service":"%s","status":"unhealthy"}\n' "$svc"
             # shellcheck disable=SC2034  # read by _ci_annotate_health
             HINT_ID=""
+            hints_record_failure "$svc" "health" "1" ""
             _ci_annotate_health "$svc"
           fi
         fi
-        # Written after the health check so the event carries its timing
+        # Written after the health check so the event carries its timing;
+        # an unhealthy deploy is logged as "unhealthy", not "ok"
         _PERF_HEALTH_STATUS="$_svc_health"
-        _history_log_event "$svc" "deploy" "ok" "$(_git_current_sha 2>/dev/null)" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
+        local _ev_st="ok"
+        [[ "$_svc_health" == "unhealthy" ]] && _ev_st="unhealthy"
+        _history_log_event "$svc" "deploy" "$_ev_st" "$(_git_current_sha 2>/dev/null)" "$(_rollout_sanitize_label "$_svc_version")" "$(_deploy_image_for "$svc")" "rolling"
       else
         _svc_result="failed"
         if (( _deploy_rc == 124 )); then
@@ -1387,7 +1395,7 @@ ${_k8s_env_lines}"
       if [[ -n "$_k8s_env_lines" ]]; then
         while IFS='=' read -r _ek _ev; do
           [[ -z "$_ek" ]] && continue
-          unset "$_ek"
+          _hook_env_unset "$_ek"
         done <<< "$_k8s_env_lines"
       fi
       _service_lock_release "$project_dir" "$svc"
@@ -1999,7 +2007,7 @@ ${_k8s_env_lines}"
       if [[ -n "$_k8s_env_lines" ]]; then
         while IFS='=' read -r _ek _ev; do
           [[ -z "$_ek" ]] && continue
-          unset "$_ek"
+          _hook_env_unset "$_ek"
         done <<< "$_k8s_env_lines"
       fi
       unset MUSTER_GIT_COMMIT MUSTER_GIT_PREV_COMMIT

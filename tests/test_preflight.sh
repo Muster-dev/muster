@@ -140,6 +140,20 @@ _test_contains "warns about a prod context" "looks like production" "$OUT"
 _mock_cmd kubectl 'case "$1 $2" in "config current-context") echo "" ;; esac; exit 0'
 _run "$K" deploy --yes
 _test_contains "no kube context explained" "no current context" "$OUT"
+
+# k3s: the default kubeconfig is root-only; k8s.kubeconfig points elsewhere
+_mock_cmd kubectl 'if [[ "${KUBECONFIG:-}" != "/srv/kc.yaml" ]]; then
+  echo "error: error loading config file \"/etc/rancher/k3s/k3s.yaml\": open /etc/rancher/k3s/k3s.yaml: permission denied" >&2; exit 1
+fi
+case "$1 $2" in "config current-context") echo "default" ;; esac; exit 0'
+_run "$K" deploy --yes
+_test_eq "unreadable kubeconfig blocks" "1" "$RC"
+_test_contains "names the unreadable kubeconfig" "/etc/rancher/k3s/k3s.yaml (permission denied)" "$OUT"
+_test_contains "suggests copying it to ~/.kube/config" "~/.kube/config" "$OUT"
+_mk "$K" '{"name":"Web","health":{"enabled":false},"k8s":{"deployment":"web","namespace":"shop","kubeconfig":"/srv/kc.yaml"}}' 'kubectl rollout restart deployment/web -n shop'
+_run "$K" deploy --yes
+_test_eq "k8s.kubeconfig reaches preflight and the hook" "0" "$RC"
+_mk "$K" '{"name":"Web","health":{"enabled":false},"k8s":{"deployment":"web","namespace":"shop"}}' 'kubectl rollout restart deployment/web -n shop'
 _mock_cmd kubectl 'case "$1 $2" in "config current-context") echo "dev-cluster" ;; esac; exit 0'
 
 # Remote SSH unreachable
@@ -153,6 +167,31 @@ _mock_cmd ssh 'echo "Host key verification failed." >&2; exit 255'
 _run "$R" deploy --yes
 _test_contains "host key problem explained" "host key" "$OUT"
 _mock_cmd ssh 'exit 0'
+
+# Hooks that use sudo, no terminal, sudo needs a password: warn, don't block
+SU="$TEST_TMP/sudo"
+_mk "$SU" '{"name":"Web","health":{"enabled":false}}' 'if [[ -n "${NEVER_SET_X:-}" ]]; then sudo systemctl reload nginx; fi
+echo "web started"'
+_mock_cmd sudo 'echo "sudo: a password is required" >&2; exit 1'
+_run "$SU" deploy --yes
+_test_eq "sudo without a password only warns" "0" "$RC"
+_test_contains "warns about sudo with no terminal" "web: hooks use sudo, but sudo needs a password" "$OUT"
+_test_contains "links the sudoers doc" "docs/deploy/hooks.md#hooks-that-need-sudo" "$OUT"
+
+_mock_cmd sudo 'if [[ "$1 $2" == "-n -l" ]]; then echo "    (root) NOPASSWD: /usr/bin/systemctl reload nginx"; exit 0; fi; exit 1'
+_run "$SU" deploy --yes
+_test_not_contains "a NOPASSWD rule silences the warning" "hooks use sudo" "$OUT"
+
+_mock_cmd sudo 'exit 0'
+_run "$SU" deploy --yes
+_test_not_contains "no warning when sudo -n works" "hooks use sudo" "$OUT"
+
+_mock_cmd sudo 'exit 1'
+_mk "$SU" '{"name":"Web","health":{"enabled":false}}' '# sudo systemctl reload nginx (done by hand)
+echo "pseudo-sudoku"'
+_run "$SU" deploy --yes
+_test_not_contains "sudo in a comment or another word is ignored" "hooks use sudo" "$OUT"
+_mock_cmd sudo 'exit 0'
 
 # Deploy failure: "Likely cause / Try" printed and the failure recorded
 _mk "$P" '{"name":"Web","health":{"enabled":false}}' 'echo "Error: listen EADDRINUSE: address already in use :::3000"; exit 1'

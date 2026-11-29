@@ -235,6 +235,9 @@ _restart_main() {
   done <<< "${cred_env}
 ${k8s_env}"
   export MUSTER_SERVICE_NAME="$name"
+  # Local hooks run from the project root (docs/deploy/hooks.md)
+  export MUSTER_PROJECT_DIR="$project_dir"
+  cd "$project_dir" 2>/dev/null || true
   local all_env="${cred_env}
 ${k8s_env}"
 
@@ -312,7 +315,7 @@ ${k8s_env}"
 
   while IFS='=' read -r _k _v; do
     [[ -z "$_k" ]] && continue
-    unset "$_k"
+    _hook_env_unset "$_k"
   done <<< "${cred_env}
 ${k8s_env}"
 
