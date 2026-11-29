@@ -11,7 +11,7 @@ cmd_doctor() {
       --help|-h)
         echo "Usage: muster doctor [flags]"
         echo ""
-        echo "Run comprehensive project diagnostics across 6 categories."
+        echo "Run project diagnostics across 8 categories (9 with muster env)."
         echo ""
         echo "Categories:"
         echo "  Platform & Tools      OS, Docker, kubectl, jq, git, SSH"
@@ -21,6 +21,7 @@ cmd_doctor() {
         echo "  Health & Runtime      Health endpoints, ports, timeouts"
         echo "  Storage & Maintenance Logs, PIDs, build context, disk space"
         echo "  Deploy Readiness      Ports, env vars, git state, stale locks"
+        echo "  Environment           muster env check (when .muster/env exists)"
         echo "  Performance           Top speed-up from muster insights (timed deploys)"
         echo ""
         echo "Flags:"

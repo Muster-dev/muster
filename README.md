@@ -560,7 +560,7 @@ muster doctor --fix        # auto-fix what it can
 muster --minimal doctor    # plain text output (PASS/WARN/FAIL lines)
 ```
 
-Checks across 6 categories (platform & tools, configuration, stack readiness, connectivity, health & runtime, storage & maintenance): muster.json validity, hook existence and permissions, health check status, tool availability, stale PID files, .env presence, old logs, k8s cluster reachability, fleet connectivity, **build context overlap detection**, and more.
+Checks across 8 categories (platform & tools, configuration, stack readiness, connectivity, health & runtime, storage & maintenance, deploy readiness, performance; plus environment when `.muster/env` exists): muster.json validity, hook existence and permissions, health check status, tool availability, stale PID files, .env presence, old logs, k8s cluster reachability, fleet connectivity, **build context overlap detection**, and more.
 
 ### Build Context Overlap Detection
 

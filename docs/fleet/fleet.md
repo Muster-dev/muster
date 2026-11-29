@@ -43,15 +43,18 @@ All fleet setup is done via CLI flags. Once configured, use the dashboard or `mu
 muster fleet init
 ```
 
-Creates `remotes.json` in your project root (alongside `deploy.json`):
+Creates the fleet config under `~/.muster/fleets/` (a `default` fleet with a
+`default` group):
 
-```json
-{
-  "machines": {},
-  "groups": {},
-  "deploy_order": []
-}
 ```
+~/.muster/fleets/<fleet>/fleet.json
+~/.muster/fleets/<fleet>/<group>/group.json            ← deploy_order
+~/.muster/fleets/<fleet>/<group>/<project>/project.json ← one server
+```
+
+> A per-project `remotes.json` (the format the rest of this page shows in
+> places) is legacy: muster still reads it and migrates it to
+> `~/.muster/fleets/` on first use.
 
 ### Add a Machine
 
@@ -110,7 +113,7 @@ muster fleet ungroup <name>
 
 ### Deploy Order
 
-Edit `remotes.json` directly to set `deploy_order`. Groups are deployed in this order; machines within a group follow array order.
+Set `deploy_order` in the group's `group.json` (legacy: in `remotes.json`). Groups are deployed in this order; machines within a group follow array order.
 
 ```json
 {

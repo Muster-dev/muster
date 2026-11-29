@@ -51,7 +51,7 @@ muster insights --json         # machine-readable (muster-tui, dashboard)
 muster insights --fix [--yes]  # apply safe fixes (missing .dockerignore entries)
 muster history --all           # show full history (not just recent)
 muster history api             # show history for one service
-muster doctor      # run project diagnostics (6 categories)
+muster doctor      # run project diagnostics (8 categories, + environment with muster env)
 muster doctor --fix            # safe fixes auto (permissions, stale PIDs/locks, old logs, .dockerignore); others ask
 muster doctor --fix --yes      # run every available fix without asking
 muster cleanup     # clean stuck processes + old logs
@@ -78,7 +78,7 @@ muster ask --provider anthropic|openai|ollama [--model M] [q]   # your own AI (n
 muster ask --provider openai-compatible --base-url URL --model M  # OpenRouter, LM Studio, vLLM, Groq…
 muster settings --global ai.provider P / ai.model M / ai.base_url U   # make BYO the default (off = hosted)
 muster settings --global ai.api_key set   # key → keychain (prompt or stdin; never argv/settings.json)
-muster fleet init              # create fleet config
+muster fleet init              # create fleet config (~/.muster/fleets/)
 muster fleet add <name> user@host  # add machine (--mode, --transport, --port, --path, --key)
 muster fleet remove <name>     # remove machine
 muster fleet group <name> <machines...>  # create machine group
@@ -315,7 +315,7 @@ Stack type `dev` for local development. App services use PID-managed background 
 
 ## Fleet
 
-Multi-machine deployment via `muster fleet`. Config in `remotes.json` (per-project). Two transports: SSH (direct) and Cloud (WebSocket relay via `muster-tunnel`/`muster-agent`). Two deploy modes: `muster` (remote has muster installed) and `push` (pipe hooks via SSH). Auth tokens stored at `~/.muster/fleet-tokens.json` (600 perms). Auto-pairing for muster mode machines. Sequential or parallel deploy (max 10 concurrent). Dashboard integration shows fleet connectivity. Doctor checks fleet SSH access.
+Multi-machine deployment via `muster fleet`. Config in `~/.muster/fleets/<fleet>/<group>/<project>/project.json` (`lib/core/fleet_config.sh`); a per-project `remotes.json` is legacy, still read and auto-migrated. Two transports: SSH (direct) and Cloud (WebSocket relay via `muster-tunnel`/`muster-agent`). Two deploy modes: `muster` (remote has muster installed) and `push` (pipe hooks via SSH). Auth tokens stored at `~/.muster/fleet-tokens.json` (600 perms). Auto-pairing for muster mode machines. Sequential or parallel deploy (max 10 concurrent). Dashboard integration shows fleet connectivity. Doctor checks fleet SSH access.
 
 Key files: `lib/core/fleet.sh` (config reader, SSH primitives, token storage), `lib/core/cloud.sh` (cloud transport helpers), `lib/core/groups.sh` (global fleet groups CRUD), `lib/commands/fleet.sh` (CLI handler), `lib/commands/fleet_deploy.sh` (deploy execution), `lib/commands/fleet_sync.sh` (file sync), `lib/commands/fleet_agent.sh` (agent monitoring), `lib/commands/fleet_remote.sh` (`fleet test --json`, `fleet logs`, `fleet restart`, `fleet history`, `_fleet_remote_muster`), `lib/agent/muster-agent.sh` (standalone daemon).
 
@@ -359,7 +359,7 @@ Guide: `docs/env.md`. Store layer `lib/core/env_store.sh`; commands `lib/command
 
 ## Groups
 
-Multi-project orchestration via `muster group`. Config in `~/.muster/groups.json` (global). Groups coordinate deploys across multiple projects. Fleet = one project → many machines. Groups = many projects → one coordinated deploy. Both support SSH and cloud transports.
+Multi-project orchestration via `muster group`. Config lives in the same `~/.muster/fleets/` tree (`lib/core/groups.sh`); `~/.muster/groups.json` is legacy, still read when present. Groups coordinate deploys across multiple projects. Fleet = one project → many machines. Groups = many projects → one coordinated deploy. Both support SSH and cloud transports.
 
 ## App Integrity
 
