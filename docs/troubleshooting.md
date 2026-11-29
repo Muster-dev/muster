@@ -41,6 +41,7 @@ are safe to automate.
 | [`registry_tls`](#registry-tls) | A TLS certificate couldn't be verified (self-signed, expired, or a corporate proxy). |
 | [`exec_format`](#exec-format) | The image or binary was built for a different CPU architecture (for example arm64 vs amd64). |
 | [`oom_killed`](#oom-killed) | The process ran out of memory and was killed (OOMKilled / exit 137). |
+| [`k8s_kubeconfig_permission`](#k8s-kubeconfig-permission) | kubectl can't read its kubeconfig file (permission denied). On k3s the default /etc/rancher/k3s/k3s.yaml is readable by root only. |
 | [`k8s_unauthorized`](#k8s-unauthorized) | kubectl reached the cluster but your credentials were rejected (expired token or missing permissions). |
 | [`k8s_context`](#k8s-context) | kubectl has no usable context — it isn't pointed at any cluster. |
 | [`k8s_namespace`](#k8s-namespace) | The Kubernetes namespace doesn't exist. |
@@ -214,6 +215,16 @@ The process ran out of memory and was killed (OOMKilled / exit 137).
 **Try:** Raise the memory limit (k8s resources.limits.memory, compose mem_limit, docker run --memory) or reduce memory use. For Node, set NODE_OPTIONS=--max-old-space-size.
 
 <sub>Matches: <code>OOMKilled &#124; Out of memory &#124; out of memory: Killed process &#124; JavaScript heap out of memory &#124; exit code 137 &#124; Killed[[:space:]]*$</code></sub>
+
+<a id="k8s-kubeconfig-permission"></a>
+
+### `k8s_kubeconfig_permission`
+
+kubectl can't read its kubeconfig file (permission denied). On k3s the default /etc/rancher/k3s/k3s.yaml is readable by root only.
+
+**Try:** Copy it to your own kubeconfig: mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $(id -u):$(id -g) ~/.kube/config — then set "k8s": {"kubeconfig": "~/.kube/config"} in muster.json (or export KUBECONFIG=~/.kube/config). For muster-agent, add Environment=KUBECONFIG=… to its systemd unit.
+
+<sub>Matches: <code>(error loading config file &#124; kubeconfig &#124; k3s\.yaml).*permission denied</code></sub>
 
 <a id="k8s-unauthorized"></a>
 

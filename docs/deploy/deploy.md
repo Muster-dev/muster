@@ -69,7 +69,7 @@ Previews the deploy plan without executing anything. For each service, shows:
 Before any hook runs, `muster deploy` checks what the selected services need (`lib/core/preflight.sh`):
 
 - the tools the hooks use (docker, compose v1/v2, kubectl) and whether the Docker daemon is reachable
-- the kube context exists, the cluster answers, and the configured namespaces exist; you also get a warning when the context looks like production and the project doesn't
+- the kube context exists, the cluster answers, and the configured namespaces exist; you also get a warning when the context looks like production and the project doesn't. Each `k8s.kubeconfig` the services use is checked separately, and an unreadable kubeconfig (k3s's root-only `/etc/rancher/k3s/k3s.yaml`) is reported as such, with the fix ([hooks.md](hooks.md#kubeconfig-k8skubeconfig))
 - free disk space
 - ports for dev/bare services aren't held by another process (muster's own previous instance is fine)
 - deploy hooks exist and are executable

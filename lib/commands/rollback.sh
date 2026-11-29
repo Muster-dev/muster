@@ -349,7 +349,7 @@ ${_k8s_env_lines}"
   if [[ -n "$_k8s_env_lines" ]]; then
     while IFS='=' read -r _ek _ev; do
       [[ -z "$_ek" ]] && continue
-      unset "$_ek"
+      _hook_env_unset "$_ek"
     done <<< "$_k8s_env_lines"
   fi
 

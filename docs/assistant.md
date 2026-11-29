@@ -273,6 +273,14 @@ muster cloud connect --name prod-1 --project /opt/shop --service --yes
 2. It picks the project directory: `--project`, or the current directory if it has a `muster.json`. Otherwise it asks on a TTY, or pairs with no project.
 3. It runs `muster-agent pair [--name] [--project] [--relay]`. The agent prints a short code and a QR code. Approve at `cloud.getmuster.dev/pair`, for example by scanning the QR with your phone.
 4. It offers to install the agent as a background service: `sudo muster-agent install-service` (systemd or launchd), or `--user-service` for a per-user service without sudo. Use `--no-service` to skip it. Without systemd or launchd (containers, minimal VMs), or when the service install fails, it starts `muster-agent run` in the background instead (`nohup`, PID in `~/.muster/muster-agent.pid`, log in `~/.muster/muster-agent.log`) and says how to keep it running across reboots.
+   - **Kubernetes:** systemd starts the agent with an empty environment, so Fleet Cloud logs, status and deploys can't find your kubeconfig (on k3s, kubectl then falls back to the root-only `/etc/rancher/k3s/k3s.yaml` and gets `permission denied`). When the project sets `k8s.kubeconfig`, or your shell has `KUBECONFIG`, `cloud connect` offers to write a systemd drop-in, `/etc/systemd/system/muster-agent.service.d/kubeconfig.conf` (`~/.config/systemd/user/…` for `--user-service`), and restarts the agent. `--yes` agrees without asking. Otherwise it prints the file to create:
+
+     ```ini
+     [Service]
+     Environment="KUBECONFIG=/home/deploy/.kube/config"
+     ```
+
+     then `sudo systemctl daemon-reload && sudo systemctl restart muster-agent`. The path must be absolute and readable by the agent's user.
 5. It checks the connection with `muster-agent status --connected` (up to 15 seconds when it started the agent) and only says the server shows up under Servers once the agent is connected; otherwise it says the server is offline and how to start the agent.
 
 `muster cloud login --qr` also prints a QR code of the login URL when `qrencode` is installed. `qrencode` is optional: without it, muster skips the QR.

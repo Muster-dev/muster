@@ -627,6 +627,20 @@ _load_env_file() {
     fi
   fi
   _load_dotenv_vars "$env_file"
+  # A KUBECONFIG from .env is the fallback for services without k8s.kubeconfig
+  [[ -z "${_MUSTER_KC_ORIG:-}" ]] && _MUSTER_KC_ORIG="${KUBECONFIG-}"
+  return 0
+}
+
+# Print an `export KEY=value` line for a script that runs on another machine.
+# A KUBECONFIG starting with ~/ is expanded by the remote shell ($HOME there).
+# Usage: _env_export_line KEY VALUE
+_env_export_line() {
+  if [[ "$1" == "KUBECONFIG" && "$2" == "~/"* ]]; then
+    printf 'export %s="$HOME"/%q\n' "$1" "${2:2}"
+  else
+    printf 'export %s=%q\n' "$1" "$2"
+  fi
 }
 
 # Export KEY=VALUE pairs from a dotenv file (existing vars win).

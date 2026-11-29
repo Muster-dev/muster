@@ -18,6 +18,7 @@ _cc_cleanup() {
 }
 trap _cc_cleanup EXIT
 export HOME="$TMP/home"
+unset KUBECONFIG
 mkdir -p "$HOME" "$TMP/bin" "$TMP/proj" "$TMP/elsewhere"
 export MUSTER_CLOUD_NO_KEYCHAIN=1 MUSTER_NO_VERIFY=true MUSTER_NO_BROWSER=1 NO_COLOR=1 MUSTER_CONNECT_WAIT=3
 # Pretend there is a service manager unless a case says otherwise
@@ -170,5 +171,29 @@ if command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   _test_contains "QR of the verification URL via qrencode" "QR[-t ansiutf8 -m 2 http://localhost/device?code=WXYZ-2345]" "$out"
   rm -f "$TMP/bin/qrencode"
 fi
+
+echo "  KUBECONFIG for the systemd agent (drop-in)"
+SD="$TMP/systemd"
+mkdir -p "$SD" "$TMP/k8sproj"
+printf '#!/usr/bin/env bash\nexec "$@"\n' > "$TMP/bin/sudo"; chmod +x "$TMP/bin/sudo"
+printf '{"project":"k","k8s":{"kubeconfig":"~/.kube/config"},"services":{"api":{"k8s":{"deployment":"api"}}}}\n' > "$TMP/k8sproj/muster.json"
+: > "$CALLS"
+out=$(cd "$TMP/k8sproj" && MUSTER_SYSTEMD_DIR="$SD" PATH="$TMP/bin:$PATH" "$M" cloud connect --service </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "exits 0" "0" "$rc"
+_test "without --yes or a terminal nothing is written" test ! -e "$SD/muster-agent.service.d/kubeconfig.conf"
+_test_contains "explains the drop-in" "muster-agent.service.d/kubeconfig.conf" "$out"
+_test_contains "with the expanded kubeconfig" "Environment=\"KUBECONFIG=${HOME}/.kube/config\"" "$out"
+out=$(cd "$TMP/k8sproj" && MUSTER_SYSTEMD_DIR="$SD" PATH="$TMP/bin:$PATH" "$M" cloud connect --service --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "--yes exits 0" "0" "$rc"
+_test_eq "--yes writes the drop-in" "[Service]|Environment=\"KUBECONFIG=${HOME}/.kube/config\"" \
+  "$(paste -sd'|' "$SD/muster-agent.service.d/kubeconfig.conf" 2>/dev/null)"
+rm -rf "$SD/muster-agent.service.d"
+out=$(cd "$TMP/proj" && KUBECONFIG=/etc/kube/admin.conf MUSTER_SYSTEMD_DIR="$SD" PATH="$TMP/bin:$PATH" "$M" cloud connect --service --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "shell KUBECONFIG is used without k8s.kubeconfig" "Environment=\"KUBECONFIG=/etc/kube/admin.conf\"" \
+  "$(sed -n 2p "$SD/muster-agent.service.d/kubeconfig.conf" 2>/dev/null)"
+rm -rf "$SD/muster-agent.service.d"
+out=$(cd "$TMP/proj" && MUSTER_SYSTEMD_DIR="$SD" PATH="$TMP/bin:$PATH" "$M" cloud connect --service --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test "no kubeconfig anywhere → no drop-in" test ! -e "$SD/muster-agent.service.d"
+_test_not_contains "and no KUBECONFIG talk" "KUBECONFIG" "$out"
 
 _test_summary

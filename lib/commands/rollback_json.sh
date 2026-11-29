@@ -154,7 +154,7 @@ ${k8s_env}"
 
   while IFS='=' read -r _k _v; do
     [[ -z "$_k" ]] && continue
-    unset "$_k"
+    _hook_env_unset "$_k"
   done <<< "${cred_env}
 ${k8s_env}"
 
