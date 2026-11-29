@@ -627,7 +627,9 @@ _cloud_connect() {
         echo "  --user-service     Install a per-user service instead (no sudo)"
         echo "  --no-service       Don't install a service"
         echo "  --update           Reinstall muster-agent even if it is installed"
-        echo "  --yes, -y          Don't ask before installing muster-agent"
+        echo "  --yes, -y          Don't ask before installing muster-agent. Without"
+        echo "                     systemd/launchd it also starts the agent in the"
+        echo "                     background (~/.muster/muster-agent.log)"
         return 0
         ;;
       *)
@@ -739,6 +741,11 @@ _cloud_connect() {
       else
         service="no"
       fi
+    elif [[ "$yes" == "true" && -z "$manager" ]]; then
+      # --yes without a terminal or a service manager (containers, minimal
+      # VMs): start the agent in the background like the interactive
+      # answer would, so scripted setups come online (issue #26)
+      service="yes"
     else
       service="no"
     fi

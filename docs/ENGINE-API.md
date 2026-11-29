@@ -170,7 +170,8 @@ would configure. Writes nothing. Accepts `--path`, `--stack`,
 - `target`: what the health check aims at (URL, `tcp://host:port`, or the
   command), null when unknown.
 - `remote`: `user@host[:port]` for remote services.
-- `last_deploy`: latest deploy event from history, or null.
+- `last_deploy`: latest deploy event from history, or null. Its `status`
+  is one of the [history](#history---json) values (`unhealthy` included).
 - `locked_by` (`{user, host, source, pid, started}`) / `deploying`: a
   deploy of this service is running (any terminal or machine).
 - Top-level `deploying` / `deploy_lock` (`{user, pid, started, services}`):
@@ -199,7 +200,11 @@ Array, oldest first (last 20 unless `--all`):
 ```
 
 `action`: `deploy`, `rollback`, `restart`, `promote`, `abort`. `status`:
-`ok`, `failed`, `cancelled`. `source`: `local` or the fleet/group deployer.
+`ok`, `failed`, `cancelled`, `unhealthy`. `unhealthy` (added after 0.8.1)
+is a rolling deploy whose hook succeeded but whose post-deploy health check
+failed; the event also carries `"health": "unhealthy"`. Earlier versions
+logged these as `ok`. Treat unknown status values as not-ok.
+`source`: `local` or the fleet/group deployer.
 `version`, `image`, `strategy` (added in 0.8) are null for entries written
 before them or when unknown.
 
@@ -234,7 +239,7 @@ and the Fleet Cloud activity reporter.
 | `run_id` | Same for every service of one `muster deploy` run |
 | `duration` | Seconds for this attempt (git pull → health check); excludes prompts/menus after it |
 | `exit_code` | Deploy hook exit code (124 = timeout, 130 = cancelled) |
-| `health` | `healthy`, `unhealthy` or `disabled` (rolling deploys) |
+| `health` | `healthy`, `unhealthy` or `disabled` (rolling deploys). With `unhealthy` the event's `status` is `"unhealthy"`, not `"ok"`; insights counts it as a failure in the `health` phase |
 | `failed_phase` | On `failed`: `hook`, `rollout` or `blocked` (security gate) |
 | `phases.preflight` | Preflight checks (first service of a run only) |
 | `phases.git_pull` | Auto `git pull` before the hook |

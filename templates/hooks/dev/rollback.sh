@@ -63,8 +63,29 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ -f "$GOOD_FILE" ]];
   fi
 fi
 
+# PID from the PID file, only when it can be ours: a number > 1 that isn't
+# this hook or one of its ancestors (muster, a shell, an ssh or docker exec
+# session). After a container restart PIDs start over, so a kept PID file
+# can name one of those — never stop them.
+_ppid() {
+  local p
+  p=$(ps -o ppid= -p "$1" 2>/dev/null || true)
+  [[ -z "${p// /}" && -r "/proc/$1/status" ]] && p=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$1/status" 2>/dev/null || true)
+  printf '%s' "${p// /}"
+}
+_safe_pid() {
+  local p a=$$ n=0
+  p=$(cat "$PID_FILE" 2>/dev/null || true)
+  [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 )) || return 0
+  while [[ "$a" =~ ^[0-9]+$ ]] && (( a > 1 && n < 64 )); do
+    [[ "$a" == "$p" ]] && return 0
+    a=$(_ppid "$a"); n=$((n + 1))
+  done
+  printf '%s' "$p"
+}
+
 # Stop whatever runs now (also a snapshot started by a failed deploy)
-old_pid=$(cat "$PID_FILE" 2>/dev/null || true)
+old_pid=$(_safe_pid)
 if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
   echo "Stopping ${SERVICE} (PID ${old_pid})..."
   kill "$old_pid" 2>/dev/null || true

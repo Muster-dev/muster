@@ -296,16 +296,10 @@ case "${1:-}" in
     source "$MUSTER_ROOT/lib/commands/deploy.sh"
     _deploy_rc=0
     cmd_deploy "$@" || _deploy_rc=$?
-    # Return to dashboard if interactive (skip in JSON mode)
-    _has_json=false
-    for _arg in "$@"; do [[ "$_arg" == "--json" ]] && _has_json=true; done
-    if [[ "$_has_json" == "false" && -t 0 ]]; then
-      echo ""
-      printf '  %bPress any key to continue...%b' "${DIM}" "${RESET}"
-      IFS= read -rsn1 || true
-      source "$MUSTER_ROOT/lib/tui/dashboard.sh"
-      cmd_dashboard
-    fi
+    # A deploy started from the shell returns to the shell. The dashboard
+    # runs cmd_deploy in-process and pauses + redraws itself; muster-tui
+    # uses --json. (Issue #25) rc 2 = "Back" from the service picker.
+    (( _deploy_rc == 2 )) && _deploy_rc=0
     exit "$_deploy_rc"
     ;;
   status)

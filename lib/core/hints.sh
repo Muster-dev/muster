@@ -912,12 +912,78 @@ hints_print() {
     [[ -n "$HINT_FIX_CMD" ]] && printf '%sFix: %s (%s)\n' "$ind" "$HINT_FIX_LABEL" "$(_hints_fix_display)"
     return 0
   fi
-  printf '%b%bLikely cause:%b %s\n' "$ind" "${BOLD}${YELLOW}" "${RESET}" "$HINT_TITLE"
-  printf '%b%bTry:%b %s\n' "$ind" "${BOLD}" "${RESET}" "$HINT_TRY"
+  local n=${#ind}
+  printf '%b%bLikely cause:%b ' "$ind" "${BOLD}${YELLOW}" "${RESET}"
+  _hints_wrap $(( n + 14 )) $(( n + 14 )) "$HINT_TITLE"
+  printf '%b%bTry:%b ' "$ind" "${BOLD}" "${RESET}"
+  _hints_wrap $(( n + 5 )) $(( n + 5 )) "$HINT_TRY"
   if [[ -n "$HINT_FIX_CMD" ]]; then
-    printf '%b%bFix available:%b %s %b(%s)%b\n' "$ind" "${BOLD}" "${RESET}" "$HINT_FIX_LABEL" "${DIM}" "$(_hints_fix_display)" "${RESET}"
+    printf '%b%bFix available:%b ' "$ind" "${BOLD}" "${RESET}"
+    _hints_wrap $(( n + 15 )) $(( n + 15 )) "${HINT_FIX_LABEL} ($(_hints_fix_display))"
   fi
   printf '%b%bMore: %s%b\n' "$ind" "${DIM}" "$HINT_DOCS" "${RESET}"
+}
+
+# Word-wrap one hint line (issue #23). The caller has already printed
+# `used` visible columns; continuation lines start with `hang` spaces.
+# Width is the terminal (TERM_COLS), at most 80. A parenthesised group,
+# a `backticked` span and the command after a word ending in ":" (up to the
+# next word ending in , . or ;) stay on one line when they fit, so a
+# command shown after "Try:" isn't broken in the middle. Plain text only
+# (no ANSI); --json / --minimal output never goes through here.
+# Usage: _hints_wrap used hang text
+_hints_wrap() {
+  local used="$1" hang="$2" text="$3" width="${TERM_COLS:-80}"
+  [[ "$width" =~ ^[0-9]+$ ]] || width=80
+  (( width > 80 )) && width=80
+  (( width < hang + 20 )) && width=$(( hang + 20 ))
+  local units flat cur="" depth=0 bt=0 cmd=0 w o c b u part
+  units=() flat=()
+  local _noglob=false
+  [[ "$-" == *f* ]] && _noglob=true
+  set -f
+  for w in $text; do
+    # "with: cmd --flag (or other)": the parenthesis ends the command
+    if (( cmd == 1 && depth == 0 && bt == 0 )) && [[ "$w" == "("* && -n "$cur" ]]; then
+      units[${#units[@]}]="$cur"; cur=""; cmd=0
+    fi
+    cur="${cur:+$cur }$w"
+    o="${w//[^(]/}"; c="${w//[^)]/}"
+    depth=$(( depth + ${#o} - ${#c} )); (( depth < 0 )) && depth=0
+    b="${w//[^\`]/}"; (( ${#b} % 2 == 1 )) && bt=$(( 1 - bt ))
+    (( depth > 0 || bt == 1 )) && continue
+    if (( cmd == 1 )); then
+      case "$w" in *,|*.|*\;) cmd=0 ;; *) continue ;; esac
+    elif [[ "$w" == *: ]]; then
+      cmd=1
+    fi
+    units[${#units[@]}]="$cur"; cur=""
+  done
+  [[ -n "$cur" ]] && units[${#units[@]}]="$cur"
+  # A group too long for a whole line is wrapped word by word after all
+  if (( ${#units[@]} > 0 )); then
+    for u in "${units[@]}"; do
+      if (( ${#u} > width - hang )); then
+        for part in $u; do flat[${#flat[@]}]="$part"; done
+      else
+        flat[${#flat[@]}]="$u"
+      fi
+    done
+  fi
+  [[ "$_noglob" == "true" ]] || set +f
+  local col="$used" first=true
+  if (( ${#flat[@]} > 0 )); then
+    for u in "${flat[@]}"; do
+      if [[ "$first" == "true" ]]; then
+        printf '%s' "$u"; col=$(( col + ${#u} )); first=false
+      elif (( col + 1 + ${#u} > width )); then
+        printf '\n%*s%s' "$hang" '' "$u"; col=$(( hang + ${#u} ))
+      else
+        printf ' %s' "$u"; col=$(( col + 1 + ${#u} ))
+      fi
+    done
+  fi
+  printf '\n'
 }
 
 # How to show a fix command: built-in fixes edit muster.json, so describe
@@ -931,12 +997,18 @@ _hints_fix_display() {
 
 # Record the last failure for `muster explain --last` and the dashboard.
 # Args: service action rc log
+# Format: epoch|service|action|rc|log|hint_id|seq — seq is the line count of
+# deploy-events.log at this point, so readers can tell whether an ok deploy
+# came after the failure even within the same second (_next_step_failure_fixed).
 hints_record_failure() {
-  local svc="$1" action="$2" rc="$3" log="$4" dir
+  local svc="$1" action="$2" rc="$3" log="$4" dir seq=0
   dir=$(_hints_project_dir)
   [[ -d "${dir}/.muster" ]] || return 0
   mkdir -p "${dir}/.muster/logs" 2>/dev/null
-  printf '%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$svc" "$action" "$rc" "$log" "${HINT_ID:-}" \
+  [[ -f "${dir}/.muster/logs/deploy-events.log" ]] \
+    && seq=$(awk 'END { print NR }' "${dir}/.muster/logs/deploy-events.log" 2>/dev/null)
+  [[ "$seq" =~ ^[0-9]+$ ]] || seq=0
+  printf '%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$svc" "$action" "$rc" "$log" "${HINT_ID:-}" "$seq" \
     > "${dir}/.muster/logs/.last_failure" 2>/dev/null
 }
 

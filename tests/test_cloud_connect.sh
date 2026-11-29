@@ -101,6 +101,29 @@ _test_contains "online after status --connected" "now shows up under Servers" "$
 kill "$_bg_pid" 2>/dev/null || true
 rm -f "$HOME/.muster/muster-agent.pid"
 
+echo "  --yes without a terminal or systemd: starts the agent too (issue #26)"
+: > "$CALLS"
+out=$(cd "$TMP/proj" && MUSTER_SERVICE_MANAGER=none PATH="$TMP/bin:$PATH" "$M" cloud connect --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "exits 0" "0" "$rc"
+_test_not_contains "no install-service" "install-service" "$(cat "$CALLS")"
+_test_contains "starts the agent in the background" "running in the background" "$out"
+_test_contains "log under ~/.muster" "$HOME/.muster/muster-agent.log" "$out"
+_bg_pid=$(cat "$HOME/.muster/muster-agent.pid" 2>/dev/null || true)
+_test "background agent is alive (pid file)" kill -0 "${_bg_pid:-999999}"
+_test_contains "polls status --connected" "status --connected" "$(cat "$CALLS")"
+_test_contains "reports connected" "Agent connected to Fleet Cloud" "$out"
+_test_not_contains "doesn't just print the command" "Start the agent with" "$out"
+kill "$_bg_pid" 2>/dev/null || true
+rm -f "$HOME/.muster/muster-agent.pid"
+# --yes --no-service still starts nothing
+: > "$CALLS"
+out=$(cd "$TMP/proj" && MUSTER_SERVICE_MANAGER=none PATH="$TMP/bin:$PATH" "$M" cloud connect --yes --no-service </dev/null 2>&1) && rc=0 || rc=$?
+_test_not_contains "--no-service wins over --yes" "running in the background" "$out"
+# --yes with systemd present keeps the old non-interactive default (no sudo)
+: > "$CALLS"
+out=$(cd "$TMP/proj" && PATH="$TMP/bin:$PATH" "$M" cloud connect --yes </dev/null 2>&1) && rc=0 || rc=$?
+_test_not_contains "--yes with systemd doesn't install a service" "install-service" "$(cat "$CALLS")"
+
 : > "$CALLS"
 out=$(cd "$TMP/proj" && FAKE_SERVICE_RC=1 PATH="$TMP/bin:$PATH" "$M" cloud connect --user-service </dev/null 2>&1) && rc=0 || rc=$?
 _test_contains "service install failure → background fallback" "starting muster-agent in the background instead" "$out"

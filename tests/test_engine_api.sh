@@ -311,6 +311,22 @@ rm -f remotes.json
 out=$(PATH="$(_path_without muster-tunnel "$TMP/shadow")" "$M" cloud status --json 2>/dev/null)
 _test_eq "cloud status" "false|false|false" "$(printf '%s' "$out" | jq -r '"\(.logged_in)|\(.relay_reachable)|\(.tunnel_installed)"')"
 
+# ── unhealthy rolling deploy (issue #21) ──
+echo "  unhealthy deploy is not logged ok"
+jq '.services.api.health = {"type":"command","command":"false","enabled":true}' muster.json > m.tmp && mv m.tmp muster.json
+printf '#!/usr/bin/env bash\nexit 1\n' > .muster/hooks/api/health.sh
+chmod +x .muster/hooks/api/health.sh
+"$M" hooks approve --yes --json >/dev/null 2>&1
+rm -f .muster/logs/.last_failure
+out=$("$M" deploy --json api 2>/dev/null) || true
+_test_eq "health event unhealthy" "unhealthy" "$(printf '%s\n' "$out" | jq -r 'select(.event=="health" and .status!="checking") | .status')"
+last=$(grep '"action":"deploy"' .muster/logs/deploy-events.log | tail -1)
+_test_eq "history status unhealthy, health unhealthy" "unhealthy|unhealthy" "$(printf '%s' "$last" | jq -r '"\(.status)|\(.health)"')"
+_test_eq "history --json shows unhealthy" "unhealthy" "$("$M" history api --json 2>/dev/null | jq -r '[.[] | select(.action=="deploy")] | last | .status')"
+out=$(MUSTER_TOKEN="" "$M" explain --json 2>/dev/null) || true
+_test_eq "explain finds the health failure in the same second" "api" "$(printf '%s' "$out" | jq -r .service)"
+jq '.services.api.health.enabled = false' muster.json > m.tmp && mv m.tmp muster.json
+"$M" hooks approve --yes --json >/dev/null 2>&1
 
 # ── explain --json / verify --json (local, not token-gated) ──
 echo "  explain --json / verify --json"
