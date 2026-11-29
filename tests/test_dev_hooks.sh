@@ -169,7 +169,17 @@ git -C "$R" init -q
 git -C "$R" add app.py requirements.txt version.txt
 _gc v1
 (cd "$R" && "$MUSTER_BIN" setup --scan </dev/null >/dev/null 2>&1)
-_get() { curl -s --max-time 3 "http://127.0.0.1:${PORT_R}/version.txt" 2>/dev/null || true; }
+# Retries: a just-(re)started app can take a few seconds to listen on slow CI runners
+_get() {
+  local out="" i=0
+  while (( i < 30 )); do
+    out=$(curl -s --max-time 3 "http://127.0.0.1:${PORT_R}/version.txt" 2>/dev/null || true)
+    [[ -n "$out" ]] && break
+    sleep 0.5
+    i=$((i + 1))
+  done
+  printf '%s' "$out"
+}
 _mus() { RC=0; OUT=$(cd "$R" && "$MUSTER_BIN" "$@" </dev/null 2>&1) || RC=$?; }
 
 _mus deploy gitdev
@@ -214,7 +224,7 @@ echo "  Deploy/rollback output — no stale progress line, one Rolling back"
 F="$TEST_TMP/failing"
 mkdir -p "$F"
 (cd "$F" && "$MUSTER_BIN" setup --stack dev --services web --cmd 'web=exit 3' </dev/null >/dev/null 2>&1)
-_pty=$(python3 "$SCRIPT_DIR/pty_drive.py" "$F" 30 "kill=>What do you want" -- "$MUSTER_BIN" deploy 2>&1) || true
+_pty=$(python3 "$SCRIPT_DIR/pty_drive.py" "$F" 30 "kill=>What do you want" -- env -u CI -u GITHUB_ACTIONS -u GITLAB_CI -u MUSTER_NONINTERACTIVE "$MUSTER_BIN" deploy 2>&1) || true
 _test_contains "failed deploy erases the live box + Deploying bar" $'\033[J' "$_pty"
 _test_contains "failed deploy shows a failed progress bar in its place" "web failed" "$_pty"
 _test_eq "the Deploying bar isn't redrawn after the failure" "1" \
