@@ -639,6 +639,35 @@ _hook_scan_dangerous() {
   return 0
 }
 
+# Scan every hook of the given services (all services when none are given).
+# Shared by `muster hooks approve` and the deploy/rollback approval gate so
+# both apply the same policy. Args: project_dir [service...]
+# Returns: 0=clean, 1=dangerous command found
+_hook_scan_dangerous_services() {
+  local project_dir="$1"; shift
+  local hooks_dir="${project_dir}/.muster/hooks"
+  local danger=0 svc_dir svc hook_file
+  for svc_dir in "${hooks_dir}"/*/; do
+    [[ -d "$svc_dir" ]] || continue
+    svc=$(basename "$svc_dir")
+    [[ "$svc" == "logs" || "$svc" == "pids" ]] && continue
+    if (( $# > 0 )) && ! _in_list "$svc" "$*"; then
+      continue
+    fi
+    for hook_file in "${svc_dir}"*.sh; do
+      [[ -f "$hook_file" ]] || continue
+      _hook_scan_dangerous "$hook_file" || danger=1
+    done
+  done
+  return "$danger"
+}
+
+# Printed when approval is refused because of dangerous commands.
+_hook_dangerous_refusal() {
+  err "Cannot approve — dangerous commands found"
+  printf '  %bFix the hooks first, or set MUSTER_HOOK_UNSAFE=1 to bypass%b\n' "${DIM}" "${RESET}"
+}
+
 # ── Permission lockdown ──
 
 # Lock hooks (read+execute only)
@@ -962,6 +991,19 @@ _hook_trust_gate() {
 
   local count=${#_HOOK_PENDING[@]}
   local i entry status key
+
+  # Same dangerous-command policy as `muster hooks approve`: never approve
+  # (with --yes or from the menu) hooks that it would refuse.
+  local _scan_rc=0
+  if [[ "$_HOOK_PENDING_FRESH" == "true" ]]; then
+    _hook_scan_dangerous_services "$project_dir" || _scan_rc=1
+  else
+    _hook_scan_dangerous_services "$project_dir" "$@" || _scan_rc=1
+  fi
+  if (( _scan_rc != 0 )); then
+    _hook_dangerous_refusal
+    return 1
+  fi
 
   if [[ "$yes" == "true" ]]; then
     warn "Approving ${count} unreviewed hook file(s) on this machine (--yes / MUSTER_APPROVE_HOOKS=1)"
