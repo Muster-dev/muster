@@ -148,6 +148,32 @@ _test_eq "every rule has a section in docs/troubleshooting.md" "" "${_missing_do
 
 # ────────────────────────────────────────
 echo ""
+echo "  Wrapping long hint lines (issue #23)"
+# ────────────────────────────────────────
+
+_wrap_out=$(
+  TERM_COLS=60 MUSTER_MINIMAL=false
+  HINT_ID=port_in_use HINT_DOCS="https://x" HINT_FIX_CMD=""
+  HINT_TITLE="Another process is already listening on the port this service wants to use"
+  HINT_TRY="Find the owner with: lsof -nP -iTCP:8080 -sTCP:LISTEN (or docker ps). Stop it, or change the port."
+  hints_print "  "
+)
+_too_long=$(printf '%s\n' "$_wrap_out" | awk 'length > 60' | head -1)
+_test_eq "no hint line is wider than the terminal" "" "$_too_long"
+_test_contains "Likely cause continues under its text" $'\n                port this' "$_wrap_out"
+_test_contains "Try continues under its text" $'\n       (or docker ps).' "$_wrap_out"
+_test_contains "the command after 'with:' stays on one line" "lsof -nP -iTCP:8080 -sTCP:LISTEN" "$_wrap_out"
+_wide=$(TERM_COLS=200; HINT_ID=x HINT_DOCS=x HINT_FIX_CMD="" HINT_TITLE="t" \
+  HINT_TRY="$(printf 'word%.0s ' $(seq 1 30))"; hints_print "")
+_too_long=$(printf '%s\n' "$_wide" | awk 'length > 80' | head -1)
+_test_eq "wraps at 80 columns on a wide terminal" "" "$_too_long"
+_min=$(MUSTER_MINIMAL=true TERM_COLS=40; HINT_ID=x HINT_DOCS=x HINT_FIX_CMD="" HINT_TITLE="t" \
+  HINT_TRY="$(printf 'word%.0s ' $(seq 1 30))"; hints_print "")
+_test_eq "--minimal output is not wrapped" "2" "$(printf '%s\n' "$_min" | wc -l | tr -d ' ')"
+_test_eq "glob characters are not expanded" "a * b" "$(_hints_wrap 0 0 'a * b')"
+
+# ────────────────────────────────────────
+echo ""
 echo "  muster explain — human and --json"
 # ────────────────────────────────────────
 

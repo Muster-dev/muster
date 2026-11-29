@@ -312,7 +312,10 @@ cmd_status() {
           # Plain-words reason from the rules engine (wrong port, 5xx, ...)
           declare -F hints_health >/dev/null 2>&1 || source "$MUSTER_ROOT/lib/core/hints.sh"
           if hints_health "$svc"; then
-            printf '    %b%s%b\n    %bTry:%b %s\n' "${DIM}" "$HINT_TITLE" "${RESET}" "${BOLD}" "${RESET}" "$HINT_TRY"
+            printf '    %b' "${DIM}"
+            _hints_wrap 4 4 "$HINT_TITLE"
+            printf '%b    %bTry:%b ' "${RESET}" "${BOLD}" "${RESET}"
+            _hints_wrap 9 9 "$HINT_TRY"
           fi
         fi
       fi
