@@ -192,7 +192,10 @@ CRYPT_VERSION="${MUSTER_CRYPT_VERSION:-0.6.0}"
 # platform has no entry here, the release's checksums.txt is used instead.
 _crypt_pinned_sha() {
   case "$1" in
-    # linux-amd64) echo "<sha256>" ;;
+    darwin-amd64) echo "1c6d5be86222794bac99f0cf0f3cb11d1260d3c5405f2bf02a9cb283e2f25030" ;;
+    darwin-arm64) echo "dce4cd3462bc92334dbf0400ed5a125544732e41fd35c1f498d9efd665a09e17" ;;
+    linux-amd64) echo "4228d6c9de59afc9f9fc5224324dc0b14247fe7a6d9aea8822b6c11c12814cc4" ;;
+    linux-arm64) echo "7f43ec193db63c96339de499d9fd3d9c038f5dd3671a601c2829f30c1461643b" ;;
     *) echo "" ;;
   esac
 }

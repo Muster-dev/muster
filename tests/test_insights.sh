@@ -109,7 +109,7 @@ echo ""
 echo "  Rendering: sparklines and stacked bars"
 # ═══════════════════════════════════════════════════════════════
 _r() {
-  (MUSTER_ROOT="$MUSTER_ROOT" LANG="$1" MUSTER_MINIMAL=false bash -c '
+  (MUSTER_ROOT="$MUSTER_ROOT" LC_ALL="$1" LC_CTYPE="$1" LANG="$1" MUSTER_MINIMAL=false bash -c '
     source "$MUSTER_ROOT/lib/core/colors.sh"; source "$MUSTER_ROOT/lib/core/logger.sh"; source "$MUSTER_ROOT/lib/core/utils.sh"
     source "$MUSTER_ROOT/lib/commands/insights.sh"
     _insights_detect_utf8; _insights_glyphs; eval "$1"' _ "$2")
@@ -197,7 +197,7 @@ _maxw() {  # widest visible line (ANSI stripped; chars, not bytes)
   done
   echo "$max"
 }
-out=$(cd "$P" && COLUMNS=80 LANG=en_US.UTF-8 "$M" insights 2>&1)
+out=$(cd "$P" && COLUMNS=80 LC_ALL=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LANG=en_US.UTF-8 "$M" insights 2>&1)
 _test_contains "header" "Deploy insights" "$out"
 _test_contains "summary card (UTF-8 box)" "╭" "$out"
 _test_contains "waiting time sentence" "waiting on deploys in the last 30 days" "$out"
@@ -206,14 +206,14 @@ _test_contains "speed-ups section" "Speed-ups" "$out"
 _test_contains "points at --fix" "muster insights --fix" "$out"
 _test "UTF-8 report fits 80 columns" bash -c '(( $1 <= 80 ))' _ "$(printf '%s\n' "$out" | _maxw)"
 _test_not_contains "NO_COLOR: no escape codes" $'\033[' "$out"
-out=$(cd "$P" && COLUMNS=80 LANG=C "$M" insights --all 2>&1)
+out=$(cd "$P" && COLUMNS=80 LC_ALL=C LC_CTYPE=C LANG=C "$M" insights --all 2>&1)
 _test_not_contains "ASCII report has no box drawing" "╭" "$out"
 _test_not_contains "ASCII report has no block glyphs" "▄" "$out"
 _test "ASCII report fits 80 columns" bash -c '(( $1 <= 80 ))' _ "$(printf '%s\n' "$out" | _maxw)"
-out=$(cd "$P" && COLUMNS=80 LANG=en_US.UTF-8 FORCE_COLOR=1 NO_COLOR= "$M" insights 2>&1)
+out=$(cd "$P" && COLUMNS=80 LC_ALL=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LANG=en_US.UTF-8 FORCE_COLOR=1 NO_COLOR= "$M" insights 2>&1)
 _test_contains "colour when forced" $'\033[' "$out"
 _test "coloured report fits 80 columns" bash -c '(( $1 <= 80 ))' _ "$(printf '%s\n' "$out" | _maxw)"
-out=$(cd "$P" && COLUMNS=60 LANG=en_US.UTF-8 "$M" insights 2>&1)
+out=$(cd "$P" && COLUMNS=60 LC_ALL=en_US.UTF-8 LC_CTYPE=en_US.UTF-8 LANG=en_US.UTF-8 "$M" insights 2>&1)
 _test "narrow terminal (60) fits" bash -c '(( $1 <= 60 ))' _ "$(printf '%s\n' "$out" | grep -v '^       ' | _maxw)"
 out=$(cd "$P" && "$M" --minimal insights 2>&1)
 _test_contains "--minimal summary line" "deploys: " "$out"
