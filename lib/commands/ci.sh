@@ -432,7 +432,7 @@ EOF
 }
 
 _ci_gitlab_pipeline() {
-  local branch="$1" envname="$2" ver="${MUSTER_VERSION:-0.8.1}"
+  local branch="$1" envname="$2" ver="${MUSTER_VERSION:-0.8.2}"
   local services_list
   services_list=$(printf '%s ' "${_CIF_SERVICES[@]+"${_CIF_SERVICES[@]}"}")
   services_list="${services_list% }"
