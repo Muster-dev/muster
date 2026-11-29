@@ -654,7 +654,11 @@ _dashboard_home() {
         done
         ;;
       __back__)
-        # ESC pressed — no-op on home screen, just redraw
+        # q quits; ESC is a no-op on the home screen, just redraw
+        if [[ "${MENU_KEY:-}" == "q" ]]; then
+          echo ""
+          exit 0
+        fi
         ;;
       *)
         # Must be a project selection — find matching ungrouped name
@@ -1185,8 +1189,12 @@ cmd_dashboard() {
     # shellcheck disable=SC2034
     MENU_TIMEOUT=0
 
-    # Escape from main menu returns to dashboard
+    # q quits; Escape from the main menu just redraws the dashboard
     if [[ "$MENU_RESULT" == "__back__" ]]; then
+      if [[ "${MENU_KEY:-}" == "q" ]]; then
+        echo ""
+        exit 0
+      fi
       continue
     fi
 

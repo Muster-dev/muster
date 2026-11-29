@@ -89,4 +89,44 @@ case "$_output" in
 esac
 _test_eq "no ANSI escapes with empty color vars" "false" "$_has_ansi"
 
+# ────────────────────────────────────────
+echo ""
+echo "  TUI — q quits, shell deploys return to the shell (issue #25)"
+# ────────────────────────────────────────
+
+if command -v python3 >/dev/null 2>&1; then
+  cat > "$TMPDIR/menu_q.sh" <<EOF
+source "$MUSTER_ROOT/lib/core/colors.sh"; source "$MUSTER_ROOT/lib/core/logger.sh"
+source "$MUSTER_ROOT/lib/core/utils.sh"; source "$MUSTER_ROOT/lib/tui/menu.sh"
+MUSTER_MINIMAL=false
+menu_select "Pick" "one" "two"
+echo "result=\$MENU_RESULT key=\$MENU_KEY"
+EOF
+  _out=$(python3 "$SCRIPT_DIR/pty_drive.py" "$TMPDIR" 10 "two=>q" -- bash "$TMPDIR/menu_q.sh" 2>&1) || true
+  _test_contains "q leaves the menu with MENU_KEY=q" "result=__back__ key=q" "$_out"
+  _out=$(python3 "$SCRIPT_DIR/pty_drive.py" "$TMPDIR" 10 "two=>\\e" -- bash "$TMPDIR/menu_q.sh" 2>&1) || true
+  _test_contains "Esc leaves the menu without MENU_KEY" "result=__back__ key=" "$_out"
+  _test_not_contains "Esc is not q" "key=q" "$_out"
+
+  _P="$TMPDIR/proj25"
+  mkdir -p "$_P" "$TMPDIR/home25/.muster"
+  printf '{"tui_mode":"bash","update_check":"off"}\n' > "$TMPDIR/home25/.muster/settings.json"
+  (cd "$_P" && HOME="$TMPDIR/home25" MUSTER_NO_VERIFY=true "$MUSTER_ROOT/bin/muster" setup --services web --stack bare --health web=none --name p25 --force >/dev/null 2>&1) || true
+  printf '#!/usr/bin/env bash\necho "web deployed"\n' > "$_P/.muster/hooks/web/deploy.sh"
+  _rc=0
+  _out=$(HOME="$TMPDIR/home25" MUSTER_NO_VERIFY=true python3 "$SCRIPT_DIR/pty_drive.py" "$_P" 30 \
+    "any key to continue=>x" -- "$MUSTER_ROOT/bin/muster" deploy --yes 2>&1) || _rc=$?
+  _test_contains "shell deploy ran" "web deployed" "$_out"
+  _test_eq "shell deploy exits by itself (no dashboard)" "0" "$_rc"
+  _test_not_contains "no Press any key after a shell deploy" "Press any key" "$_out"
+
+  _rc=0
+  _out=$(HOME="$TMPDIR/home25" MUSTER_NO_VERIFY=true python3 "$SCRIPT_DIR/pty_drive.py" "$_P" 30 \
+    "Quit=>q" -- "$MUSTER_ROOT/bin/muster" 2>&1) || _rc=$?
+  _test_contains "bash dashboard shows its menu" "Actions" "$_out"
+  _test_eq "q quits the bash dashboard" "0" "$_rc"
+else
+  echo "  (python3 not available — skipping TTY tests)"
+fi
+
 _test_summary
