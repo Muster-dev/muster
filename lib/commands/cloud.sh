@@ -145,6 +145,8 @@ _cloud_help() {
   echo "  MUSTER_CLOUD_API        Dashboard API (default: https://cloud.getmuster.dev)"
   echo "  MUSTER_CLOUD_ACTIVITY=0 Don't report deploy activity"
   echo "  MUSTER_NO_BROWSER=1     Don't try to open a browser"
+  echo "  MUSTER_CLOUD_NO_KEYCHAIN=1  Keep the token in ~/.muster/tokens (0600),"
+  echo "                          not the system keychain"
 }
 
 _cloud_login() {

@@ -34,6 +34,10 @@ _restart_help() {
   echo "  --yes           Approve a changed/unapproved restart hook without review"
   echo "  -h, --help      Show this help"
   echo ""
+  echo "Environment:"
+  echo "  MUSTER_HEALTH_WAIT=N  Seconds to wait for the health check to pass"
+  echo "                        after the restart (default 30, checked every 2s)"
+  echo ""
   echo "Exit codes: 0 restarted (and healthy if checked), 1 otherwise"
 }
 

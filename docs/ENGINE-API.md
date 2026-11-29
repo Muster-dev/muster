@@ -488,7 +488,8 @@ Same events as deploy for one service: `start` (with `"action":"rollback"`),
 problems are `error` events with `reason` `no_hook`, `locked`,
 `hooks_not_approved` (with `files`), followed by the summary. No service
 name: `{"error":"usage"}` on stderr. Exit 0 only when rolled back and not
-unhealthy.
+unhealthy. The `health` event waits up to `MUSTER_HEALTH_WAIT` seconds
+(default 30, polled every 2 s) for the service to pass its check.
 
 ## restart \<service\> --json
 
@@ -498,7 +499,8 @@ unhealthy.
 
 then `log`, `done`, `diagnosis`, `health`, and a `summary` like rollback's
 with `"action":"restart"`, `"restarted": 0|1` and `result` `restarted` /
-`failed` / `skipped`. `method`: `hook` (restart.sh / justfile recipe),
+`failed` / `skipped`. As with rollback, `health` waits up to
+`MUSTER_HEALTH_WAIT` seconds (default 30). `method`: `hook` (restart.sh / justfile recipe),
 `k8s` (`kubectl rollout restart` + `rollout status`), `compose`
 (`docker compose restart`), `docker` (`docker restart`). When none applies
 (bare, dev) the first line is

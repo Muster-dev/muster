@@ -37,6 +37,10 @@ _rollback_main() {
         echo "  --json   Stream NDJSON events (start/log/done/health/summary), like"
         echo "           deploy --json; needs a service name and MUSTER_TOKEN"
         echo ""
+        echo "Environment:"
+        echo "  MUSTER_HEALTH_WAIT=N  --json: seconds to wait for the health check"
+        echo "                        after the rollback (default 30)"
+        echo ""
         echo "Exit codes: 0 rolled back, 1 rollback failed/aborted or hooks not approved"
         return 0
         ;;

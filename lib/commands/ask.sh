@@ -129,6 +129,8 @@ _ask_help() {
   echo "Your own AI: keys come from MUSTER_AI_API_KEY / OPENAI_API_KEY /"
   echo "ANTHROPIC_API_KEY or the keychain (muster settings --global ai.api_key set)."
   echo "Make it the default: muster settings --global ai.provider <p>"
+  echo "MUSTER_AI_NO_KEYCHAIN=1 stores the key in ~/.muster/tokens/ai.json (0600)"
+  echo "instead of the keychain (MUSTER_CLOUD_NO_KEYCHAIN=1 also does)."
   echo ""
   echo "Turn it off on this machine: muster settings --global assistant off"
 }

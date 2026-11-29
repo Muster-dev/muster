@@ -154,4 +154,13 @@ for c in fleet env flag ci mcp cloud rollout auth group trust; do
   _test "completion knows ${c} subcommands" test -n "$subs"
 done
 
+
+# Environment variables are documented where users look
+_test_contains "restart --help documents MUSTER_HEALTH_WAIT" "MUSTER_HEALTH_WAIT" "$("$M" restart --help)"
+_test_contains "rollback --help documents MUSTER_HEALTH_WAIT" "MUSTER_HEALTH_WAIT" "$("$M" rollback --help)"
+_test_contains "deploy --help documents MUSTER_DEPLOY_USER" "MUSTER_DEPLOY_USER" "$("$M" deploy --help)"
+_test_contains "cloud --help documents MUSTER_CLOUD_NO_KEYCHAIN" "MUSTER_CLOUD_NO_KEYCHAIN" "$("$M" cloud --help)"
+_test_contains "ask --help documents MUSTER_AI_NO_KEYCHAIN" "MUSTER_AI_NO_KEYCHAIN" "$("$M" ask --help)"
+_test_contains "env --help documents MUSTER_ENV_KEY_DIR" "MUSTER_ENV_KEY_DIR" "$("$M" env --help)"
+
 _test_summary
