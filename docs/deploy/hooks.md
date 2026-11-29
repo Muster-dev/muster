@@ -165,6 +165,62 @@ one of these files is set up on the `dev` stack. The port comes from the
 framework default or the source (`PORT || 3000`, `listen(3000)`,
 `getenv("PORT", 8000)`, …); when it is known, a TCP health check is enabled.
 
+## Hooks that need sudo
+
+Some deploys need root for a command or two: `k3s ctr images import`,
+`systemctl reload nginx`. With a terminal, `sudo` asks for your password. In
+CI, under the Fleet Cloud agent or in a script there is no terminal, so `sudo`
+fails (`sudo: a terminal is required`, `sudo: a password is required`, `no tty
+present`) or waits forever.
+
+Don't put the password in `.env`, a secret or `echo … | sudo -S`. Instead, let
+the deploy user run exactly those commands without a password, with a small
+file in `/etc/sudoers.d/` on the machine the hook runs on (for a remote or fleet
+deploy, the target server; the user is the SSH or agent user):
+
+```
+# /etc/sudoers.d/myapp-deploy
+Cmnd_Alias MYAPP_DEPLOY = /usr/local/bin/k3s ctr images import /tmp/myapp-api.tar, \
+                          /usr/bin/systemctl reload nginx
+deploy ALL=(root) NOPASSWD: MYAPP_DEPLOY
+```
+
+Write it somewhere else first, check it, then install it with the right owner
+and mode:
+
+```bash
+sudo visudo -cf ./myapp-deploy        # syntax check; never install a file that fails
+sudo install -m 0440 -o root -g root ./myapp-deploy /etc/sudoers.d/myapp-deploy
+sudo -u deploy sudo -n -l             # shows the commands deploy may run
+```
+
+Keep the rule narrow:
+
+- **Exact commands.** Use full paths (`command -v k3s`) and the exact
+  arguments. A command listed without arguments may be run with any
+  arguments; avoid `*` wildcards.
+- **Nothing that can start a shell or write files.** `bash`, `sh`, `env`,
+  editors, `cp`, `tee`, `chmod`, `docker` and `systemctl edit` each amount to
+  full root.
+- **File name without a `.`** (`myapp-deploy`, not `myapp.deploy`): sudo
+  skips files in `sudoers.d` whose names contain a dot or end in `~`.
+- **Mode 0440, owned by root.** `visudo -cf` again after every edit.
+- **Never store the password.** Not in `.env`, `muster env`, CI secrets or the
+  hook.
+
+In the hook, call `sudo -n` so a missing rule fails at once with a clear error
+instead of waiting for a password:
+
+```bash
+sudo -n /usr/local/bin/k3s ctr images import /tmp/myapp-api.tar
+```
+
+Before a deploy without a terminal, preflight warns when a selected service's
+hooks call `sudo` (outside comments) and sudo needs a password (`sudo -n true`
+fails and `sudo -n -l` shows no NOPASSWD rule). After a failure, `muster
+explain` recognizes the sudo errors above (rule
+[`sudo_noninteractive`](../troubleshooting.md#sudo-noninteractive)).
+
 ## Hook Security
 
 Muster includes a security layer that validates hooks before execution.

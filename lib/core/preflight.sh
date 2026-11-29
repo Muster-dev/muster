@@ -386,11 +386,44 @@ _pf_check_ssh() {
   done
 }
 
+# Hooks that call sudo, with no terminal for its password prompt (CI, the
+# Fleet Cloud agent, scripts). Only warns: the hook may not reach that line.
+# Skipped when sudo works without a password (sudo -n true), or when the
+# user has a NOPASSWD rule (sudo -n -l lists one): a narrow rule for exact
+# commands doesn't make "sudo -n true" pass.
+_pf_check_sudo() {
+  local dir="$1"; shift
+  [[ -t 0 && "${MUSTER_NONINTERACTIVE:-}" != "1" ]] && return 0
+  has_cmd sudo || return 0
+  local svc files f checked=false sudo_ok=false
+  for svc in "$@"; do
+    declare -F remote_is_enabled >/dev/null 2>&1 && remote_is_enabled "$svc" && continue
+    files=()
+    for f in "${dir}/.muster/hooks/${svc}"/*.sh "${dir}/.muster/hooks/${svc}/justfile"; do
+      [[ -f "$f" ]] && files[${#files[@]}]="$f"
+    done
+    (( ${#files[@]} > 0 )) || continue
+    # sudo as a command word, on lines that aren't comments
+    grep -hv '^[[:space:]]*#' "${files[@]}" 2>/dev/null \
+      | grep -Eq '(^|[;&|(`[:space:]])sudo([[:space:]]|$)' || continue
+    if [[ "$checked" != "true" ]]; then
+      checked=true
+      if sudo -n true </dev/null >/dev/null 2>&1 \
+        || sudo -n -l </dev/null 2>/dev/null | grep -q 'NOPASSWD'; then
+        sudo_ok=true
+      fi
+    fi
+    [[ "$sudo_ok" == "true" ]] && return 0
+    _pf_add warn sudo_noninteractive "${svc}: hooks use sudo, but sudo needs a password and there's no terminal — allow the exact commands with NOPASSWD instead (docs/deploy/hooks.md#hooks-that-need-sudo)"
+  done
+}
+
 # Run every check. Args: project_dir service...
 _preflight_collect() {
   local dir="$1"; shift
   _pf_reset
   _pf_check_hooks "$dir" "$@"
+  _pf_check_sudo "$dir" "$@"
   _pf_check_tools "$dir" "$@"
   _pf_check_disk "$dir"
   _pf_check_ports "$dir" "$@"

@@ -30,6 +30,35 @@ _fix_desc() {
     health_wrong_port) echo "Point \`health.port\` at the port the service is listening on." ;;
     git_behind) echo "\`git pull --ff-only\`." ;;
     ssh_host_key) echo "None, on purpose. muster never bypasses host key checks." ;;
+    sudo_noninteractive) echo "None, on purpose: muster never stores or types a sudo password. Preflight warns before the deploy when a hook uses sudo, there's no terminal and sudo needs a password." ;;
+  esac
+}
+
+# Longer guidance printed under a rule (markdown), when there is some
+_extra_desc() {
+  case "$1" in
+    sudo_noninteractive) cat <<'EOS'
+Give the deploy user a narrow rule for the exact commands the hooks run,
+instead of storing a password:
+
+```
+# /etc/sudoers.d/myapp-deploy   (no "." in the name: sudo skips such files)
+Cmnd_Alias MYAPP_DEPLOY = /usr/local/bin/k3s ctr images import /tmp/myapp-api.tar, \
+                          /usr/bin/systemctl reload nginx
+deploy ALL=(root) NOPASSWD: MYAPP_DEPLOY
+```
+
+```bash
+sudo visudo -cf ./myapp-deploy                     # validate first
+sudo install -m 0440 -o root -g root ./myapp-deploy /etc/sudoers.d/myapp-deploy
+sudo -u deploy sudo -n -l                          # lists the allowed commands
+```
+
+Use full paths and exact arguments, and call `sudo -n` in hooks so a missing
+rule fails at once instead of waiting. Details:
+[Hooks that need sudo](deploy/hooks.md#hooks-that-need-sudo).
+EOS
+    ;;
   esac
 }
 
@@ -83,6 +112,8 @@ EOF
     printf '**Try:** %s\n\n' "${_HR_TRY[$i]}"
     fix=$(_fix_desc "$id")
     [[ -n "$fix" ]] && printf '**Fix:** %s\n\n' "$fix"
+    extra=$(_extra_desc "$id")
+    [[ -n "$extra" ]] && printf '%s\n\n' "$extra"
     if [[ -n "${_HR_PAT[$i]}" ]]; then
       printf '<sub>Matches: <code>%s</code></sub>\n\n' "$(printf '%s' "${_HR_PAT[$i]}" | sed 's/|/ \&#124; /g; s/</\&lt;/g; s/>/\&gt;/g')"
     else

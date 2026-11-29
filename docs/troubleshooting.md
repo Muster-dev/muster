@@ -35,6 +35,7 @@ are safe to automate.
 | [`ssh_host_key`](#ssh-host-key) | The remote server's SSH host key doesn't match the one you saved before. The server may have been rebuilt — or something may be intercepting the connection. |
 | [`ssh_auth`](#ssh-auth) | SSH reached the server but it refused your credentials. |
 | [`ssh_timeout`](#ssh-timeout) | Couldn't open an SSH connection to the remote host (timeout, DNS or network). |
+| [`sudo_noninteractive`](#sudo-noninteractive) | A hook ran sudo, but sudo wanted a password and there was no terminal to type it in (CI, the Fleet Cloud agent, or a script). |
 | [`docker_sock_permission`](#docker-sock-permission) | Your user isn't allowed to talk to the Docker daemon. |
 | [`docker_not_running`](#docker-not-running) | Docker is installed but the Docker daemon isn't running. |
 | [`disk_full`](#disk-full) | The disk (or Docker's storage) is full. |
@@ -117,6 +118,38 @@ Couldn't open an SSH connection to the remote host (timeout, DNS or network).
 **Try:** Check the host name and port, that you're on the right network/VPN, and that sshd is running. Test with: ssh -v <user>@<host>
 
 <sub>Matches: <code>ssh: connect to host .*(timed out &#124; No route to host &#124; Network is unreachable &#124; Connection refused) &#124; ssh: Could not resolve hostname &#124; Connection closed by .* port [0-9]+ &#124; kex_exchange_identification</code></sub>
+
+<a id="sudo-noninteractive"></a>
+
+### `sudo_noninteractive`
+
+A hook ran sudo, but sudo wanted a password and there was no terminal to type it in (CI, the Fleet Cloud agent, or a script).
+
+**Try:** Don't store the password anywhere. Let the deploy user run just those commands without one: a narrow /etc/sudoers.d/<project>-deploy rule (NOPASSWD, exact commands, checked with visudo -cf). See docs/deploy/hooks.md, "Hooks that need sudo".
+
+**Fix:** None, on purpose: muster never stores or types a sudo password. Preflight warns before the deploy when a hook uses sudo, there's no terminal and sudo needs a password.
+
+Give the deploy user a narrow rule for the exact commands the hooks run,
+instead of storing a password:
+
+```
+# /etc/sudoers.d/myapp-deploy   (no "." in the name: sudo skips such files)
+Cmnd_Alias MYAPP_DEPLOY = /usr/local/bin/k3s ctr images import /tmp/myapp-api.tar, \
+                          /usr/bin/systemctl reload nginx
+deploy ALL=(root) NOPASSWD: MYAPP_DEPLOY
+```
+
+```bash
+sudo visudo -cf ./myapp-deploy                     # validate first
+sudo install -m 0440 -o root -g root ./myapp-deploy /etc/sudoers.d/myapp-deploy
+sudo -u deploy sudo -n -l                          # lists the allowed commands
+```
+
+Use full paths and exact arguments, and call `sudo -n` in hooks so a missing
+rule fails at once instead of waiting. Details:
+[Hooks that need sudo](deploy/hooks.md#hooks-that-need-sudo).
+
+<sub>Matches: <code>sudo: a terminal is required &#124; sudo: a password is required &#124; no tty present and no askpass program specified &#124; sudo: no tty present</code></sub>
 
 <a id="docker-sock-permission"></a>
 
