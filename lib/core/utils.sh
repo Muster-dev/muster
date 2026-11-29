@@ -564,6 +564,13 @@ _run_with_timeout() {
 
   wait "$_cmd_pid" 2>/dev/null
   local _rc=$?
+  # wait returns early (128+signal) when a trapped signal such as WINCH (a
+  # terminal resize) arrives while the hook still runs; keep waiting
+  # (127 = not our child any more: the PID was reaped and reused)
+  while (( _rc != 127 )) && kill -0 "$_cmd_pid" 2>/dev/null; do
+    wait "$_cmd_pid" 2>/dev/null
+    _rc=$?
+  done
 
   # Clean up watchdog
   kill "$_watchdog_pid" 2>/dev/null

@@ -37,7 +37,32 @@ if [[ -z "$START_CMD" ]]; then
 fi
 mkdir -p "$PID_DIR" "$LOG_DIR"
 
-_pid() { cat "$PID_FILE" 2>/dev/null || true; }
+# Parent PID of $1 (ps, or /proc in minimal containers without ps)
+_ppid() {
+  local p
+  p=$(ps -o ppid= -p "$1" 2>/dev/null || true)
+  [[ -z "${p// /}" && -r "/proc/$1/status" ]] && p=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$1/status" 2>/dev/null || true)
+  printf '%s' "${p// /}"
+}
+# Is $1 this hook or one of its ancestors (muster, a shell, an ssh or
+# docker exec session)? After a container restart PIDs start over, so a
+# kept PID file can name one of them — never stop those.
+_ancestor() {
+  local p=$$ n=0
+  while [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 && n < 64 )); do
+    [[ "$p" == "$1" ]] && return 0
+    p=$(_ppid "$p"); n=$((n + 1))
+  done
+  return 1
+}
+# PID from the PID file, only when it can be ours (a number > 1 that isn't
+# an ancestor of this hook)
+_pid() {
+  local p
+  p=$(cat "$PID_FILE" 2>/dev/null || true)
+  if [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 )) && ! _ancestor "$p"; then printf '%s' "$p"; fi
+  return 0
+}
 _alive() { local p; p=$(_pid); [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null; }
 _stop() {
   local p; p=$(_pid)
