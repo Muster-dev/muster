@@ -148,6 +148,31 @@ _test_not_contains "plain Python app is deployable" "Nothing to deploy" "$OUT"
 _test "plain Python app gets dev hooks" test -f "$P/.muster/hooks/pyapp/deploy.sh"
 _test "dev deploy hook runs python3 app.py" grep -q "python3 app.py" "$P/.muster/hooks/pyapp/deploy.sh"
 
+_test_eq "detected start command stored in muster.json" "python3 app.py" "$(jq -r '.services.pyapp.start' "$P/muster.json")"
+
+# --cmd: one start command for deploy.sh and rollback.sh
+C="$TEST_TMP/cmdapp"
+mkdir -p "$C"
+_run "$C" setup --stack dev --services web --cmd 'web=python3 server.py --port 9000'
+_test_eq "setup --cmd exits 0" "0" "$RC"
+_test_eq "--cmd stored as start" "python3 server.py --port 9000" "$(jq -r '.services.web.start' "$C/muster.json")"
+_test "dev deploy.sh reads MUSTER_START_CMD" grep -q 'MUSTER_START_CMD' "$C/.muster/hooks/web/deploy.sh"
+_test "dev rollback.sh reads MUSTER_START_CMD" grep -q 'MUSTER_START_CMD' "$C/.muster/hooks/web/rollback.sh"
+_run "$C" setup --cmd 'web=python3 app.py'
+_test_eq "--cmd alone updates an existing project" "0" "$RC"
+_test_eq "--cmd in place rewrites start" "python3 app.py" "$(jq -r '.services.web.start' "$C/muster.json")"
+_run "$C" status
+_test_not_contains "--cmd in place keeps hooks approved" "approval" "$OUT"
+_run "$C" setup --cmd 'nope=python3 x.py'
+_test_eq "--cmd for an unknown service fails" "1" "$RC"
+_run "$C" setup --cmd 'web'
+_test_eq "--cmd without = fails" "1" "$RC"
+_test_contains "--cmd without = explains" "svc=command" "$OUT"
+# The command reaches the hooks: deploy.sh and rollback.sh run the same thing
+_hook_env=$(cd "$C" && MUSTER_START_CMD='echo from-config' bash -c 'source .muster/hooks/web/deploy.sh' 2>&1 | head -1) || true
+_test_contains "deploy.sh prefers MUSTER_START_CMD" "echo from-config" "$_hook_env"
+(cd "$C" && bash .muster/hooks/web/cleanup.sh >/dev/null 2>&1) || true
+
 _run "$E" setup --updat
 _test_contains "setup flag typo suggests the flag" "Did you mean: --update?" "$OUT"
 

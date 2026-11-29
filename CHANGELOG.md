@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `muster setup --cmd svc="python3 app.py"` (repeatable) sets a dev/bare service's start command. It is stored once as `"start"` in muster.json and exported to hooks as `MUSTER_START_CMD`, so `deploy.sh` and `rollback.sh` always agree (before, each hook kept its own `START_CMD` copy and setup could leave it empty). On an existing project `--cmd` updates muster.json in place and re-approves it.
+
 ### Fixed
 - `muster setup --scan` detects plain apps with no framework or containers (`python3 app.py`/`main.py`/`server.py` with requirements.txt or pyproject.toml, `npm start` / `node server.js`, `go run .` for a lone main.go) as a `dev` service with the port read from the source, instead of "Nothing to deploy". Node projects with only a `start` script now get `npm start` (the `dev`-script check always matched before), and Django uses `python3`.
 

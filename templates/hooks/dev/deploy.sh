@@ -4,7 +4,11 @@ set -euo pipefail
 
 SERVICE="{{SERVICE_NAME}}"
 PORT="{{PORT}}"
-START_CMD='{{START_CMD}}'
+# Start command: "start" in muster.json, exported as MUSTER_START_CMD, so
+# deploy.sh and rollback.sh always run the same thing. The value below is
+# only a fallback for older configs and for running this hook by hand.
+START_CMD="${MUSTER_START_CMD:-}"
+[[ -z "$START_CMD" ]] && START_CMD='{{START_CMD}}'
 PID_DIR=".muster/pids"
 LOG_DIR=".muster/logs"
 : "${SERVICE:?SERVICE is required}"
@@ -12,6 +16,13 @@ LOG_DIR=".muster/logs"
 mkdir -p "$PID_DIR" "$LOG_DIR"
 
 PID_FILE="${PID_DIR}/${SERVICE}.pid"
+
+if [[ -z "$START_CMD" ]]; then
+  echo "No start command for ${SERVICE}." >&2
+  echo "Set one with: muster setup --cmd ${SERVICE}=\"python3 app.py\"" >&2
+  echo "(or add \"start\": \"...\" to services.${SERVICE} in muster.json)" >&2
+  exit 1
+fi
 LOG_FILE="${LOG_DIR}/${SERVICE}.log"
 
 # Kill existing process if running
