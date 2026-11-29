@@ -101,6 +101,9 @@ _test_eq "slowest service" "api" "$(printf '%s' "$J" | jq -r '.summary.slowest.s
 _test_eq "weekly buckets for 30 days" "5" "$(printf '%s' "$J" | jq '.summary.weekly | length')"
 _test_eq "service filter" "api" "$(_lib "$P" '_insights_json "$PWD" 30 api' | jq -r '[.services[].service] | join(",")')"
 _test_eq "--days 7 window" "5" "$(_lib "$P" '_insights_json "$PWD" 7' | jq '.summary.deploys')"
+J1=$(_lib "$P" 'printf "{\"ts\":\"%s\",\"service\":\"hc\",\"action\":\"deploy\",\"status\":\"unhealthy\",\"commit\":\"\",\"health\":\"unhealthy\",\"duration\":9}\n" "$(date "+%Y-%m-%d %H:%M:%S")" >> .muster/logs/deploy-events.log; _insights_json "$PWD" 30 hc')
+_test_eq "unhealthy deploy counts as a failure in the health phase" "1|0|health" \
+  "$(printf '%s' "$J1" | jq -r '.services[0] | "\(.failed)|\(.ok)|\(.failed_phases[0].phase)"')"
 J0=$(_lib "$P" ': > .muster/logs/deploy-events.log; _insights_json "$PWD" 30')
 _test_eq "empty log → zero deploys" "0" "$(printf '%s' "$J0" | jq '.summary.deploys')"
 

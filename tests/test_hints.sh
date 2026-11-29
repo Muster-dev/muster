@@ -205,6 +205,28 @@ _out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || true
 _test_contains "explain skips a failure fixed by a later deploy" "Nothing to explain" "$_out"
 _out=$(cd "$PROJ" && "$MUSTER_BIN" explain api </dev/null 2>&1) || true
 _test_contains "explain <svc> still explains its recorded failure" "deploy failed" "$_out"
+
+# Same second, ordered by position in the events log (issue #21)
+cp "$FIX/port_in_use__docker.log" "$PROJ/.muster/logs/api-deploy-20260103-120000.log"
+_now_ts="$(date '+%Y-%m-%d %H:%M:%S')"
+_ok_line=$(printf '{"ts":"%s","service":"api","action":"deploy","status":"ok","commit":""}' "$_now_ts")
+# ok first, then the failure (seq = 1 line already in the log)
+printf '%s\n' "$_ok_line" > "$PROJ/.muster/logs/deploy-events.log"
+printf '%s|api|deploy|1|%s|port_in_use|1\n' "$(date +%s)" "$PROJ/.muster/logs/api-deploy-20260103-120000.log" > "$PROJ/.muster/logs/.last_failure"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || true
+_test_contains "failure after an ok deploy in the same second is explained" "Likely cause:" "$_out"
+# failure first (seq = 0), then the ok deploy in the same second
+printf '%s|api|deploy|1|%s|port_in_use|0\n' "$(date +%s)" "$PROJ/.muster/logs/api-deploy-20260103-120000.log" > "$PROJ/.muster/logs/.last_failure"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || true
+_test_contains "ok deploy after a failure in the same second fixes it" "Nothing to explain" "$_out"
+# an unhealthy deploy after the failure does not fix it
+printf '{"ts":"%s","service":"api","action":"deploy","status":"unhealthy","commit":"","health":"unhealthy"}\n' "$_now_ts" > "$PROJ/.muster/logs/deploy-events.log"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" explain </dev/null 2>&1) || true
+_test_contains "unhealthy deploy does not count as a fix" "Likely cause:" "$_out"
+# hints_record_failure writes the events line count
+_seq=$(cd "$PROJ" && MUSTER_ROOT="$MUSTER_ROOT" bash -c 'source "$MUSTER_ROOT/lib/core/colors.sh"; source "$MUSTER_ROOT/lib/core/logger.sh"; source "$MUSTER_ROOT/lib/core/hints.sh"
+  _hints_project_dir() { pwd; }; hints_record_failure api deploy 1 /x.log; cut -d"|" -f7 .muster/logs/.last_failure')
+_test_eq "hints_record_failure records the events line count" "1" "$_seq"
 rm -f "${PROJ:?}/.muster/logs/"*.log "${PROJ:?}/.muster/logs/.last_failure"
 
 _out=$(cd "$PROJ" && "$MUSTER_BIN" explain --log "$FIX/disk_full__build.log" --fix </dev/null 2>&1) || true

@@ -913,12 +913,18 @@ _hints_fix_display() {
 
 # Record the last failure for `muster explain --last` and the dashboard.
 # Args: service action rc log
+# Format: epoch|service|action|rc|log|hint_id|seq — seq is the line count of
+# deploy-events.log at this point, so readers can tell whether an ok deploy
+# came after the failure even within the same second (_next_step_failure_fixed).
 hints_record_failure() {
-  local svc="$1" action="$2" rc="$3" log="$4" dir
+  local svc="$1" action="$2" rc="$3" log="$4" dir seq=0
   dir=$(_hints_project_dir)
   [[ -d "${dir}/.muster" ]] || return 0
   mkdir -p "${dir}/.muster/logs" 2>/dev/null
-  printf '%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$svc" "$action" "$rc" "$log" "${HINT_ID:-}" \
+  [[ -f "${dir}/.muster/logs/deploy-events.log" ]] \
+    && seq=$(awk 'END { print NR }' "${dir}/.muster/logs/deploy-events.log" 2>/dev/null)
+  [[ "$seq" =~ ^[0-9]+$ ]] || seq=0
+  printf '%s|%s|%s|%s|%s|%s|%s\n' "$(date +%s)" "$svc" "$action" "$rc" "$log" "${HINT_ID:-}" "$seq" \
     > "${dir}/.muster/logs/.last_failure" 2>/dev/null
 }
 

@@ -129,7 +129,7 @@ _rollout_history_snapshot() {
   log="${project_dir}/.muster/logs/deploy-events.log"
   ev="null"
   if [[ -f "$log" ]]; then
-    ev=$(jq -c --arg s "$svc" 'select(.service == $s and (.action == "deploy" or .action == "promote") and .status == "ok")' "$log" 2>/dev/null | tail -1)
+    ev=$(jq -c --arg s "$svc" 'select(.service == $s and (.action == "deploy" or .action == "promote") and (.status == "ok" or .status == "unhealthy"))' "$log" 2>/dev/null | tail -1)
     [[ -z "$ev" ]] && ev="null"
   fi
   jq -nc --argjson e "$ev" --arg t "$(_rollout_type "$svc")" '

@@ -1293,7 +1293,7 @@ cmd_dashboard() {
             while IFS= read -r _rsvc; do
               [[ -n "$_rsvc" ]] && _rollback_svcs[${#_rollback_svcs[@]}]="$_rsvc"
             done < <(tail -n +"$(( _evt_before + 1 ))" "$_events_file" 2>/dev/null \
-              | jq -r 'select(.action=="deploy" and .status=="ok") | .service' 2>/dev/null \
+              | jq -r 'select(.action=="deploy" and (.status=="ok" or .status=="unhealthy")) | .service' 2>/dev/null \
               | sort -u)
 
             if [[ ${#_rollback_svcs[@]} -gt 0 ]]; then
