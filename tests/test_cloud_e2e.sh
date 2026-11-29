@@ -58,13 +58,23 @@ CLOUD_REPO=$(_find_repo muster-cloud "${MUSTER_CLOUD_REPO:-}")
 TMP=$(mktemp -d)
 RELAY_PID=""
 AGENT_PID=""
+# Stop everything this test started, however it ends (failure, Ctrl+C, a
+# killed runner). The agent used to be started through a shell function, so
+# $! was a subshell and `muster-agent run` outlived the test (orphans running
+# from deleted temp dirs for days): match our own binaries by path as well.
 cleanup() {
   [[ -n "$AGENT_PID" ]] && kill "$AGENT_PID" 2>/dev/null
   [[ -n "$RELAY_PID" ]] && kill "$RELAY_PID" 2>/dev/null
+  pkill -TERM -f "${TMP}/bin/muster-agent" 2>/dev/null
+  pkill -TERM -f "${TMP}/bin/muster-cloud" 2>/dev/null
+  pkill -TERM -f "${TMP}/bin/muster-tunnel" 2>/dev/null
+  sleep 0.2
+  pkill -KILL -f "${TMP}/bin/muster-" 2>/dev/null
   wait 2>/dev/null
   rm -rf "$TMP"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 
 VERBOSE="${MUSTER_E2E_VERBOSE:-}"
 show() {
@@ -150,7 +160,10 @@ out=$(agent_env "$BIN/muster-agent" join --relay "ws://127.0.0.1:${PORT}" --toke
 show "muster-agent join" "$out"
 _test_contains "agent enrolls with the join token" "edge-1" "$out"
 
-agent_env "$BIN/muster-agent" run >"$TMP/agent.log" 2>&1 &
+# Not through agent_env: backgrounding a function forks a subshell, and $!
+# would be that subshell instead of the agent
+env HOME="$AGENT_HOME" PATH="$MUSTER_ROOT/bin:$BIN:$PATH" NO_COLOR=1 MUSTER_NO_VERIFY=true \
+  "$BIN/muster-agent" run >"$TMP/agent.log" 2>&1 &
 AGENT_PID=$!
 
 # ── CLI machine: device-flow login exactly like a user ──

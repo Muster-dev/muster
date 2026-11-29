@@ -106,7 +106,7 @@ Setup generates hooks from templates in `templates/hooks/<stack>/`:
 | `k8s` | `templates/hooks/k8s/` | `kubectl apply`, `kubectl rollout`, image tagging |
 | `compose` | `templates/hooks/compose/` | `docker compose up`, `docker compose pull` |
 | `docker` | `templates/hooks/docker/` | `docker build`, `docker run` |
-| `bare` | `templates/hooks/bare/` | Generic shell commands, systemd restart |
+| `bare` | `templates/hooks/bare/` | systemd restart when a `<service>.service` unit exists, else the start command under a PID file |
 | `dev` | `templates/hooks/dev/` | PID-managed background processes |
 
 ### Infrastructure Service Templates
@@ -119,6 +119,16 @@ Infrastructure services (redis, postgres, nginx, memcached, etc.) are auto-detec
 
 This avoids building custom images for off-the-shelf infrastructure services.
 
+### Bare Stack Templates
+
+`bare` hooks restart a systemd unit named after the service when one exists.
+Without one (or without systemd, e.g. in a container) they run the start
+command (`"start"` in muster.json, `MUSTER_START_CMD`) in the background with
+`.muster/pids/<service>.pid` and `.muster/logs/<service>.log`; with neither
+they fail with the exact fix (`muster setup --cmd`, a unit file, or the hook to
+edit). They don't pull code themselves: setup enables `git_pull` when the
+current branch tracks a remote, and muster pulls before the hook.
+
 ### Dev Stack Templates
 
 The `dev` stack uses two template variants:
@@ -127,9 +137,33 @@ The `dev` stack uses two template variants:
 - **Infra services** -- `docker compose` for databases, caches, etc.
 
 The scanner auto-detects dev commands from project files:
-- `package.json` -- `npm run dev`, `npm start`
-- `go.mod` -- `go run .`
-- `requirements.txt` -- Django/FastAPI/Flask dev servers
+- `package.json` -- `npm run dev`, `npm start`, or `node server.js` (also a plain `server.js`/`index.js` with no package.json)
+- `go.mod` / `main.go` -- `go run .`
+- `requirements.txt` / `pyproject.toml` -- Django/FastAPI/Flask dev servers, or `python3 app.py` (`main.py`, `server.py`) for a plain app
+
+**Failed deploys and rollback (app services).** Each deploy from a git repo
+with no uncommitted changes in tracked files records its commit in
+`.muster/pids/<service>.deployed`.
+
+- If the new process dies within `MUSTER_DEV_START_WAIT` seconds (default 2)
+  while the old one was running, `deploy.sh` restarts the last recorded commit
+  from a snapshot (`git archive` into `.muster/pids/<service>.prev`, with
+  `node_modules`, `.venv`, `venv`, `vendor` and `.env` linked in) so the app
+  keeps serving; your files are not touched and the deploy still fails.
+  Without a recorded commit it restarts the previous command in place.
+- `rollback.sh` restores the files of the newest recorded commit that isn't
+  `HEAD` (`git restore`, or `git checkout <commit> -- .` on older git), leaving
+  `muster.json`, `.muster/` and `.gitignore` alone, then restarts. Your branch
+  doesn't move: the rollback shows up as uncommitted changes to commit or undo
+  (`git checkout HEAD -- .`). It refuses when tracked files have uncommitted
+  changes. Without git or a recorded commit it restarts the current code.
+  In a repo with several dev services, the restore covers the whole project
+  directory.
+
+A project with no Dockerfile, compose file, k8s manifests or systemd unit but
+one of these files is set up on the `dev` stack. The port comes from the
+framework default or the source (`PORT || 3000`, `listen(3000)`,
+`getenv("PORT", 8000)`, …); when it is known, a TCP health check is enabled.
 
 ## Hook Security
 

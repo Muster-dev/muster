@@ -238,7 +238,7 @@ _cloud_login() {
   [[ "$qr" == "true" ]] && _cloud_print_qr "$verify_complete"
   printf '  %bWaiting for approval… (Ctrl+C to cancel)%b\n' "$DIM" "$RESET"
 
-  local waited=0 err_code token org_id name token_id relay_url
+  local waited=0 err_code token org_id org_name name token_id relay_url
   while ((waited < expires_in)); do
     sleep "$interval"
     waited=$((waited + interval))
@@ -247,6 +247,7 @@ _cloud_login() {
     if [[ "$_CLOUD_HTTP_STATUS" == "200" ]]; then
       token=$(printf '%s' "$resp" | _cloud_json_field token)
       org_id=$(printf '%s' "$resp" | _cloud_json_field org_id)
+      org_name=$(printf '%s' "$resp" | _cloud_json_field org_name)
       name=$(printf '%s' "$resp" | _cloud_json_field name)
       token_id=$(printf '%s' "$resp" | _cloud_json_field token_id)
       relay_url=$(printf '%s' "$resp" | _cloud_json_field relay_url)
@@ -303,10 +304,11 @@ _cloud_login() {
   global_config_set "cloud.token_ref" '"default"' >/dev/null 2>&1
   global_config_set "cloud.token_id" "\"$(_cloud_json_escape "$token_id")\"" >/dev/null 2>&1
   global_config_set "cloud.name" "\"$(_cloud_json_escape "$name")\"" >/dev/null 2>&1
+  global_config_set "cloud.org_name" "\"$(_cloud_json_escape "$org_name")\"" >/dev/null 2>&1
 
   echo ""
   ok "Logged in to Fleet Cloud"
-  printf '  %bAccount:%b  %s\n' "$DIM" "$RESET" "$(_cloud_org_label "$org_id")"
+  printf '  %bAccount:%b  %s\n' "$DIM" "$RESET" "$(_cloud_org_label "$org_id" "$org_name")"
   echo ""
   printf '  %bNext%b\n' "$BOLD" "$RESET"
   printf '    %bmuster cloud connect%b   on a server, to add it to your fleet\n' "$ACCENT" "$RESET"
@@ -320,7 +322,14 @@ _cloud_org_label() {
   case "$1" in
     org_user_*) printf 'Personal account' ;;
     "") printf '(unknown)' ;;
-    *) printf 'Team (%s)' "$1" ;;
+    *)
+      # The team's name when the relay sent it; never the raw org ID
+      if [[ -n "${2:-}" && "${2:-}" != "null" ]]; then
+        printf 'Team: %s' "$2"
+      else
+        printf 'Team account'
+      fi
+      ;;
   esac
 }
 
@@ -331,7 +340,7 @@ _cloud_logout() {
   fi
   _fleet_cloud_token_delete "default" >/dev/null 2>&1
   local key
-  for key in token_ref token_id org_id name; do
+  for key in token_ref token_id org_id org_name name; do
     global_config_set "cloud.${key}" 'null' >/dev/null 2>&1
   done
   if [[ -n "$had" ]]; then
@@ -394,7 +403,7 @@ _cloud_status() {
     printf '  %b●%b Using MUSTER_CLOUD_TOKEN from the environment\n' "$GREEN" "$RESET"
   elif [[ -n "$token" && -n "$org" ]]; then
     printf '  %b●%b Logged in  %b%s%b\n' "$GREEN" "$RESET" "$DIM" "${name:-}" "$RESET"
-    printf '  %bAccount:%b %s\n' "$DIM" "$RESET" "$(_cloud_org_label "$org")"
+    printf '  %bAccount:%b %s\n' "$DIM" "$RESET" "$(_cloud_org_label "$org" "$(global_config_get "cloud.org_name" 2>/dev/null)")"
   else
     printf '  %b○%b Not logged in  %b(run muster cloud login)%b\n' "$DIM" "$RESET" "$DIM" "$RESET"
   fi
@@ -460,6 +469,46 @@ _cloud_confirm() {
   return 1
 }
 
+# Service manager that install-service can use here: systemd, launchd or
+# nothing (containers, WSL without systemd, minimal VMs).
+# MUSTER_SERVICE_MANAGER overrides the detection (tests).
+_cloud_service_manager() {
+  if [[ -n "${MUSTER_SERVICE_MANAGER:-}" ]]; then
+    [[ "$MUSTER_SERVICE_MANAGER" == "none" ]] || printf '%s' "$MUSTER_SERVICE_MANAGER"
+    return 0
+  fi
+  if [[ "$(uname -s 2>/dev/null)" == "Darwin" ]] && command -v launchctl >/dev/null 2>&1; then
+    printf 'launchd'
+  elif command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+    printf 'systemd'
+  fi
+}
+
+# No service manager: run `muster-agent run` in the background with a PID
+# file and a log under ~/.muster. Returns 1 if it exits right away.
+_cloud_agent_background() {
+  local agent="$1" dir="$HOME/.muster" pid
+  mkdir -p "$dir"
+  pid=$(cat "$dir/muster-agent.pid" 2>/dev/null || true)
+  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+    info "muster-agent is already running in the background (PID ${pid})"
+    return 0
+  fi
+  nohup "$agent" run >> "$dir/muster-agent.log" 2>&1 < /dev/null &
+  pid=$!
+  printf '%s\n' "$pid" > "$dir/muster-agent.pid"
+  sleep 1
+  if ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$dir/muster-agent.pid"
+    warn "muster-agent exited right away — see ${dir}/muster-agent.log"
+    return 1
+  fi
+  ok "muster-agent running in the background (PID ${pid}, log ${dir}/muster-agent.log)"
+  printf '  %bIt stops at reboot. To start it again then: muster-agent run, or add%b\n' "$DIM" "$RESET"
+  printf '  %b"@reboot %s run" to crontab -e, or your process manager.%b\n' "$DIM" "$agent" "$RESET"
+  return 0
+}
+
 _cloud_connect() {
   local name="" project="" relay="" service="" yes=false update=false user_service=false
   while [[ $# -gt 0 ]]; do
@@ -483,11 +532,12 @@ _cloud_connect() {
         echo "then offers to run the agent as a background service."
         echo ""
         echo "Flags:"
-        echo "  --name <name>      Machine name shown in Fleet Cloud (default: hostname)"
+        echo "  --name <name>      Server name shown in Fleet Cloud (default: hostname)"
         echo "  --project <dir>    Project directory the agent deploys (default: current"
         echo "                     directory when it has a muster.json)"
         echo "  --relay <url>      Relay URL (self-hosted relays)"
-        echo "  --service          Install the system service (systemd/launchd; uses sudo)"
+        echo "  --service          Install the system service (systemd/launchd; uses sudo)."
+        echo "                     Without systemd/launchd: run it in the background"
         echo "  --user-service     Install a per-user service instead (no sudo)"
         echo "  --no-service       Don't install a service"
         echo "  --update           Reinstall muster-agent even if it is installed"
@@ -516,7 +566,7 @@ _cloud_connect() {
   fi
   if [[ -z "$agent" || "$update" == "true" ]]; then
     if [[ -z "$agent" ]]; then
-      info "muster-agent is not installed on this machine."
+      info "muster-agent is not installed on this server."
     fi
     if [[ "$yes" != "true" ]]; then
       if [[ "$tty" == "true" ]]; then
@@ -552,7 +602,7 @@ _cloud_connect() {
     if [[ -f "$PWD/muster.json" || -f "$PWD/deploy.json" ]]; then
       project="$PWD"
     elif [[ "$tty" == "true" ]]; then
-      printf '  Project directory on this machine %b(Enter to skip)%b: ' "$DIM" "$RESET"
+      printf '  Project directory on this server %b(Enter to skip)%b: ' "$DIM" "$RESET"
       IFS= read -r project || project=""
     fi
   fi
@@ -590,10 +640,15 @@ _cloud_connect() {
   echo ""
   ok "Paired with Fleet Cloud"
 
-  # 4. Background service
+  # 4. Keep the agent running: a service, or (no systemd/launchd) a
+  # background process
+  local manager
+  manager=$(_cloud_service_manager)
   if [[ -z "$service" ]]; then
     if [[ "$tty" == "true" ]]; then
-      if _cloud_confirm "Run muster-agent as a background service (starts at boot)?" y; then
+      local q="Run muster-agent as a background service (starts at boot)?"
+      [[ -z "$manager" ]] && q="No systemd or launchd here. Start muster-agent in the background now?"
+      if _cloud_confirm "$q" y; then
         service="yes"
       else
         service="no"
@@ -602,8 +657,11 @@ _cloud_connect() {
       service="no"
     fi
   fi
-  local service_ok=false
-  if [[ "$service" == "yes" ]]; then
+  local running=false
+  if [[ "$service" == "yes" && -z "$manager" ]]; then
+    info "No systemd or launchd on this server, so no boot service."
+    _cloud_agent_background "$agent" && running=true
+  elif [[ "$service" == "yes" ]]; then
     local src=0
     if [[ "$user_service" == "true" ]]; then
       "$agent" install-service --user || src=$?
@@ -616,18 +674,21 @@ _cloud_connect() {
       "$agent" install-service --user || src=$?
     fi
     if ((src == 0)); then
-      service_ok=true
+      running=true
       ok "muster-agent service installed"
     else
-      warn "Service install failed. Try: muster-agent install-service --user"
+      warn "Service install failed — starting muster-agent in the background instead."
+      printf '  %bFor a boot service later: muster-agent install-service --user%b\n' "$DIM" "$RESET"
+      _cloud_agent_background "$agent" && running=true
     fi
   else
     printf '  %bStart the agent with: muster-agent run   (or muster-agent install-service)%b\n' "$DIM" "$RESET"
   fi
 
-  # 5. Verify the agent connects (only meaningful when it is running)
-  if [[ "$service_ok" == "true" ]]; then
-    local waited=0 vrc=1
+  # 5. Only call it online once the agent says it is connected
+  local vrc=1
+  if [[ "$running" == "true" ]]; then
+    local waited=0
     while ((waited < ${MUSTER_CONNECT_WAIT:-15})); do
       vrc=0
       "$agent" status --connected >/dev/null 2>&1 || vrc=$?
@@ -635,16 +696,24 @@ _cloud_connect() {
       sleep 1
       waited=$((waited + 1))
     done
-    if ((vrc == 0)); then
-      ok "Agent connected to Fleet Cloud"
-    elif ((vrc == 2)); then
-      info "Couldn't check the connection with this muster-agent version (muster-agent status)."
-    else
-      warn "The agent hasn't connected yet. Check: muster-agent status"
-    fi
+  else
+    # Maybe it already runs (an earlier service)
+    "$agent" status --connected >/dev/null 2>&1 && vrc=0
   fi
   echo ""
-  printf '  %bThis server now shows up under Servers at cloud.getmuster.dev.%b\n' "$DIM" "$RESET"
+  if ((vrc == 0)); then
+    ok "Agent connected to Fleet Cloud"
+    printf '  %bThis server now shows up under Servers at cloud.getmuster.dev.%b\n' "$DIM" "$RESET"
+  elif ((vrc == 2)); then
+    info "Couldn't check the connection with this muster-agent version (muster-agent status)."
+    printf '  %bThe server shows up under Servers at cloud.getmuster.dev once the agent connects.%b\n' "$DIM" "$RESET"
+  elif [[ "$running" == "true" ]]; then
+    warn "The agent hasn't connected yet. Check: muster-agent status"
+    printf '  %bThe server shows as offline in Fleet Cloud until it connects.%b\n' "$DIM" "$RESET"
+  else
+    warn "Paired, but muster-agent isn't running, so this server shows as offline."
+    printf '  %bStart it with: muster-agent run   (or muster cloud connect --service)%b\n' "$DIM" "$RESET"
+  fi
   echo ""
 }
 

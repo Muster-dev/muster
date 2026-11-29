@@ -150,6 +150,29 @@ Deploy hooks are subject to a configurable timeout. The default is 120 seconds, 
 
 The timeout value is exported as `MUSTER_DEPLOY_TIMEOUT` for hooks to read. If a hook exceeds the timeout it is stopped (the hook's exit code is 124, shown as a timeout), and the deploy counts as failed (muster exits 1).
 
+## Start command
+
+Services on the `dev` and `bare` stacks run a start command (`python3 app.py`,
+`npm start`, `go run .`). Setup detects it and stores it once per service as
+`"start"` in `muster.json`; set or change it with
+`muster setup --cmd web="python3 app.py"` (repeatable; on an existing project
+it updates muster.json in place and re-approves it):
+
+```json
+{
+  "services": {
+    "web": {
+      "start": "python3 app.py"
+    }
+  }
+}
+```
+
+It is exported to every hook as `MUSTER_START_CMD`, so `deploy.sh` and
+`rollback.sh` always run the same command. The `START_CMD` written into
+generated hooks is only a fallback for older configs and for running a hook by
+hand.
+
 ## Health Checks
 
 After a successful deploy, muster runs the service's `health.sh` hook (if health is enabled and the hook exists). If the health check fails, an interactive menu offers:

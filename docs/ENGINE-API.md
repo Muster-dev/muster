@@ -153,7 +153,9 @@ would configure. Writes nothing. Accepts `--path`, `--stack`,
 
 - `status`: `healthy`, `unhealthy`, `disabled`, `no_health_check`, or
   `blocked` (health hook failed the security check; see `hooks status`).
-  Disabled / no-check / blocked entries also carry `detail`.
+  Disabled / no-check / blocked entries also carry `detail`; for `blocked`
+  it says whether muster.json changed since it was approved, a hook changed,
+  or the hook contains a dangerous command.
 - `stack`: `k8s`, `compose`, `docker`, `dev` or `bare` (from config + hooks).
 - `target`: what the health check aims at (URL, `tcp://host:port`, or the
   command), null when unknown.

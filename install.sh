@@ -37,6 +37,61 @@ fi
 # Track what gets installed for summary
 _summary_items=()
 
+# ── Helpers (also sourced by tests/test_install.sh) ──
+
+# sha256 of a file (shasum on macOS, sha256sum on most Linux)
+_sha256() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" 2>/dev/null | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" 2>/dev/null | awk '{print $1}'
+  fi
+}
+
+# Expected sha256 of NAME in a checksums.txt file ("<sha>  <name>" lines)
+_checksum_for() {
+  awk -v f="$2" '{ n = $2; sub(/^\*/, "", n) } n == f { print $1; exit }' "$1" 2>/dev/null
+}
+
+# Shell profile to put the PATH line in, from $SHELL, else the first that
+# exists, else ~/.profile (read by sh, dash and bash login shells)
+_path_profile() {
+  case "${SHELL:-}" in
+    */zsh) echo "$HOME/.zshrc"; return 0 ;;
+    */bash)
+      if [[ "$(uname -s 2>/dev/null)" == "Darwin" && -f "$HOME/.bash_profile" ]]; then
+        echo "$HOME/.bash_profile"
+      else
+        echo "$HOME/.bashrc"
+      fi
+      return 0 ;;
+  esac
+  local f
+  for f in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.profile"; do
+    [[ -f "$f" ]] && { echo "$f"; return 0; }
+  done
+  echo "$HOME/.profile"
+}
+
+# The export line for BIN_DIR ($HOME kept literal when BIN_DIR is under it)
+_path_export_line() {
+  local d="$BIN_DIR"
+  [[ "$d" == "$HOME"/* ]] && d="\$HOME/${d#"$HOME"/}"
+  printf 'export PATH="%s:$PATH"' "$d"
+}
+
+# Append the export line to a profile once. Usage: _path_add profile
+_path_add() {
+  local profile="$1" line
+  line="$(_path_export_line)"
+  if [[ -f "$profile" ]] && grep -qF "$line" "$profile" 2>/dev/null; then
+    return 0
+  fi
+  { echo ""; echo "# Added by muster installer"; echo "$line"; } >> "$profile"
+}
+
+[[ -n "${MUSTER_INSTALL_SOURCE_ONLY:-}" ]] && return 0
+
 _hr() {
   printf '  %b%s%b\n' "$_GR" "$(printf '%*s' 38 '' | sed 's/ /─/g')" "$_R"
 }
@@ -226,7 +281,7 @@ _install_crypt() {
   if [[ -z "$want" ]]; then
     want="$(curl -fsSL "${url}/checksums.txt" 2>/dev/null | awk -v f="muster-crypt-${plat}" '$2 == f {print $1}')"
   fi
-  got="$(shasum -a 256 "${tmp}/muster-crypt" 2>/dev/null | awk '{print $1}')"
+  got="$(_sha256 "${tmp}/muster-crypt")"
   if [[ -z "$want" || "$want" != "$got" ]]; then
     printf '  %b✗%b muster-crypt checksum did not match; not installed.\n' "$_RD" "$_R"
     rm -rf "$tmp"
@@ -256,49 +311,41 @@ fi
 # Step 2: PATH
 # ═══════════════════════════════════════════════
 _needs_path=false
-if ! command -v muster >/dev/null 2>&1; then
-  _needs_path=true
-fi
+case ":${PATH}:" in
+  *":${BIN_DIR}:"*) ;;
+  *) _needs_path=true ;;
+esac
 
 if [[ "$_needs_path" = true ]]; then
   _step "2/4" "Configuring PATH"
   printf '  %b%s is not in your PATH.%b\n' "$_D" "$BIN_DIR" "$_R"
 
-  _shell_profile=""
-  case "${SHELL:-}" in
-    */zsh)  _shell_profile="$HOME/.zshrc" ;;
-    */bash) _shell_profile="$HOME/.bashrc" ;;
-  esac
-  if [[ -z "$_shell_profile" ]]; then
-    if [[ -f "$HOME/.zshrc" ]]; then
-      _shell_profile="$HOME/.zshrc"
-    elif [[ -f "$HOME/.bashrc" ]]; then
-      _shell_profile="$HOME/.bashrc"
-    elif [[ -f "$HOME/.profile" ]]; then
-      _shell_profile="$HOME/.profile"
-    fi
-  fi
-
-  _export_line="export PATH=\"\$HOME/.local/bin:\$PATH\""
+  _shell_profile="$(_path_profile)"
+  _export_line="$(_path_export_line)"
   _added=false
 
-  if [[ -n "$_shell_profile" && "$_interactive" = true ]]; then
-    printf '  Add to %b%s%b? [Y/n] ' "$_W" "$_shell_profile" "$_R"
-    read -r _answer </dev/tty
+  # Interactive: ask (default yes). Otherwise only with MUSTER_MODIFY_PATH=1.
+  _do_add=false
+  if [[ "${MUSTER_MODIFY_PATH:-}" == "1" ]]; then
+    _do_add=true
+  elif [[ "${MUSTER_MODIFY_PATH:-}" != "0" && "$_interactive" = true ]]; then
+    printf '  Add it to %b%s%b? [Y/n] ' "$_W" "$_shell_profile" "$_R"
+    read -r _answer </dev/tty || _answer=""
     case "${_answer:-Y}" in
-      [Yy]|"")
-        echo "" >> "$_shell_profile"
-        echo "# Added by muster installer" >> "$_shell_profile"
-        echo "$_export_line" >> "$_shell_profile"
-        printf '  %b✓%b Added. Run: %bsource %s%b\n' "$_G" "$_R" "$_D" "$_shell_profile" "$_R"
-        _added=true
-        ;;
+      [Yy]*|"") _do_add=true ;;
     esac
+  fi
+  if [[ "$_do_add" = true ]] && _path_add "$_shell_profile"; then
+    printf '  %b✓%b Added to %s. Open a new terminal, or run: %bsource %s%b\n' "$_G" "$_R" "$_shell_profile" "$_D" "$_shell_profile" "$_R"
+    _added=true
   fi
 
   if [[ "$_added" = false ]]; then
-    printf '  Add this to your shell profile:\n'
+    printf '  Add this to your shell profile (%s):\n' "$_shell_profile"
     printf '    %s\n' "$_export_line"
+    if [[ "$_interactive" != true ]]; then
+      printf '  %bOr re-run the installer with MUSTER_MODIFY_PATH=1 to add it for you.%b\n' "$_D" "$_R"
+    fi
   fi
 fi
 
@@ -366,25 +413,52 @@ if [[ "$_interactive" = true ]]; then
       _tui_url="https://github.com/${TUI_REPO}/releases/latest/download/muster-tui-${_os}-${_arch}"
       _tui_url_old="https://github.com/${TUI_REPO_OLD}/releases/latest/download/muster-tui-${_os}-${_arch}"
 
+      # Download to a temp dir, check it against the release's checksums.txt
+      # (muster-tui v1.2.0+ publishes one), then move it into place
       _tui_ok=false
+      _tui_tmp="$(mktemp -d)"
+      _tui_from=""
       if command -v curl >/dev/null 2>&1; then
-        if curl -fsSL "$_tui_url" -o "${BIN_DIR}/muster-tui" 2>/dev/null \
-            || curl -fsSL "$_tui_url_old" -o "${BIN_DIR}/muster-tui" 2>/dev/null; then
-          chmod +x "${BIN_DIR}/muster-tui"
-          _tui_ok=true
+        if curl -fsSL "$_tui_url" -o "${_tui_tmp}/muster-tui" 2>/dev/null; then
+          _tui_from="$_tui_url"
+        elif curl -fsSL "$_tui_url_old" -o "${_tui_tmp}/muster-tui" 2>/dev/null; then
+          _tui_from="$_tui_url_old"
         fi
+        [[ -n "$_tui_from" ]] && curl -fsSL "${_tui_from%/*}/checksums.txt" -o "${_tui_tmp}/checksums.txt" 2>/dev/null || true
       elif command -v wget >/dev/null 2>&1; then
-        if wget -q "$_tui_url" -O "${BIN_DIR}/muster-tui" 2>/dev/null \
-            || wget -q "$_tui_url_old" -O "${BIN_DIR}/muster-tui" 2>/dev/null; then
-          chmod +x "${BIN_DIR}/muster-tui"
+        if wget -q "$_tui_url" -O "${_tui_tmp}/muster-tui" 2>/dev/null; then
+          _tui_from="$_tui_url"
+        elif wget -q "$_tui_url_old" -O "${_tui_tmp}/muster-tui" 2>/dev/null; then
+          _tui_from="$_tui_url_old"
+        fi
+        [[ -n "$_tui_from" ]] && wget -q "${_tui_from%/*}/checksums.txt" -O "${_tui_tmp}/checksums.txt" 2>/dev/null || true
+      fi
+      if [[ -n "$_tui_from" ]]; then
+        _tui_want="$(_checksum_for "${_tui_tmp}/checksums.txt" "muster-tui-${_os}-${_arch}")"
+        _tui_got="$(_sha256 "${_tui_tmp}/muster-tui")"
+        if [[ -n "$_tui_want" && "$_tui_want" == "$_tui_got" ]]; then
           _tui_ok=true
+          _tui_verified=" sha256 verified"
+        elif [[ -n "$_tui_want" ]]; then
+          printf '  %b✗%b muster-tui checksum did not match checksums.txt; not installed.\n' "$_RD" "$_R"
+          _tui_from=""
+        else
+          printf '  %b!%b This muster-tui release has no checksums.txt; installing it unverified.\n' "$_Y" "$_R"
+          _tui_ok=true
+          _tui_verified=""
         fi
       fi
+      if [[ "$_tui_ok" = true ]]; then
+        mkdir -p "$BIN_DIR"
+        mv "${_tui_tmp}/muster-tui" "${BIN_DIR}/muster-tui"
+        chmod +x "${BIN_DIR}/muster-tui"
+      fi
+      rm -rf "$_tui_tmp"
 
       if [[ "$_tui_ok" = true ]]; then
         _tui_ver="$("${BIN_DIR}/muster-tui" --version 2>/dev/null || echo "unknown")"
         _tui_ver="${_tui_ver#muster-tui }"
-        printf '  %b✓%b muster-tui %b(%s)%b\n' "$_G" "$_R" "$_D" "$_tui_ver" "$_R"
+        printf '  %b✓%b muster-tui %b(%s%s)%b\n' "$_G" "$_R" "$_D" "$_tui_ver" "${_tui_verified:+,${_tui_verified}}" "$_R"
         _summary_items[${#_summary_items[@]}]="muster-tui ${_tui_ver}"
 
         _write_manifest "muster-tui" "$_tui_ver" "${BIN_DIR}/muster-tui"
@@ -400,6 +474,8 @@ if [[ "$_interactive" = true ]]; then
         else
           printf '  %bIt connects to the CLI the first time you run muster.%b\n' "$_D" "$_R"
         fi
+      elif [[ -n "$_tui_from" || -n "${_tui_want:-}" ]]; then
+        printf '  %bInstall it later with: muster update, or download it from github.com/%s%b\n' "$_D" "$TUI_REPO" "$_R"
       else
         printf '  %b!%b Could not download muster-tui binary.\n' "$_Y" "$_R"
         printf '  %bNo pre-built release for %s/%s.%b\n' "$_D" "$_os" "$_arch" "$_R"

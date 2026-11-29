@@ -179,7 +179,7 @@ SSH options used by fleet:
 
 **Parallel (`--parallel`):** Concurrent deploys (max 10). Shows progress spinner, then results summary. On failures: Retry failed / View logs / Continue.
 
-Deploy order follows `deploy_order` in `remotes.json`. Groups deploy in array order. Machines not in any group deploy last.
+Deploy order follows `deploy_order` in each group's `group.json` under `~/.muster/fleets/` (legacy projects: `remotes.json`). Groups deploy in array order. Machines not in any group deploy last.
 
 ## Cloud Transport
 
@@ -284,9 +284,9 @@ muster fleet sync prod-1       # sync to one machine
 
 ## Dashboard Integration
 
-When `remotes.json` exists, the dashboard shows a **Fleet** panel with live connectivity status per machine (green/red dots). The Fleet action in the dashboard opens the fleet manager for deploy, status, test, and rollback operations.
+When a fleet is configured, the dashboard shows a **Fleet** panel with live connectivity status per machine (green/red dots). The Fleet action in the dashboard opens the fleet manager for deploy, status, test, and rollback operations.
 
-`muster doctor` includes a fleet connectivity check when `remotes.json` exists.
+`muster doctor` includes a fleet connectivity check when a fleet is configured.
 
 ## Fleet vs Per-Service Remote
 
@@ -295,7 +295,7 @@ These are different features that don't conflict:
 | | Fleet | Per-Service Remote |
 |---|---|---|
 | **Scope** | Entire project to multiple machines | One service to one host |
-| **Config** | `remotes.json` | `deploy.json` per-service `remote` block |
+| **Config** | `~/.muster/fleets/` (legacy `remotes.json`) | `muster.json` per-service `remote` block |
 | **Use case** | Horizontal scaling | Service-specific remote targets |
 
 ## Groups — Multi-Project Orchestration
@@ -312,7 +312,7 @@ muster group deploy production
 | | Fleet | Groups |
 |---|---|---|
 | **What** | One project -> many machines | Many projects -> one coordinated deploy |
-| **Config** | `remotes.json` (per-project) | `~/.muster/groups.json` (global) |
+| **Config** | `~/.muster/fleets/` (legacy per-project `remotes.json`) | `~/.muster/fleets/` (legacy `~/.muster/groups.json`) |
 | **Use case** | Scale horizontally | Monorepo, multi-service orchestration |
 
 Both support SSH and cloud transports. A single deploy can mix transport types.

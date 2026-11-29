@@ -20,6 +20,12 @@
 curl -fsSL https://getmuster.dev/install.sh | bash
 ```
 
+When `~/.local/bin` isn't on your PATH, the installer offers to add it to your
+shell profile (`~/.zshrc`, `~/.bashrc` or `~/.profile`, from `$SHELL`).
+Without a terminal it only prints the line; set `MUSTER_MODIFY_PATH=1` to add
+it anyway (`MUSTER_MODIFY_PATH=0` never touches the profile). The optional
+muster-tui download is checked against its release's `checksums.txt`.
+
 Or clone manually:
 
 ```bash
@@ -554,7 +560,7 @@ muster doctor --fix        # auto-fix what it can
 muster --minimal doctor    # plain text output (PASS/WARN/FAIL lines)
 ```
 
-Checks across 6 categories (platform & tools, configuration, stack readiness, connectivity, health & runtime, storage & maintenance): muster.json validity, hook existence and permissions, health check status, tool availability, stale PID files, .env presence, old logs, k8s cluster reachability, fleet connectivity, **build context overlap detection**, and more.
+Checks across 8 categories (platform & tools, configuration, stack readiness, connectivity, health & runtime, storage & maintenance, deploy readiness, performance; plus environment when `.muster/env` exists): muster.json validity, hook existence and permissions, health check status, tool availability, stale PID files, .env presence, old logs, k8s cluster reachability, fleet connectivity, **build context overlap detection**, and more.
 
 ### Build Context Overlap Detection
 

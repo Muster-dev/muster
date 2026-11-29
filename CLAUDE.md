@@ -30,6 +30,7 @@ muster rollout status [svc] [--watch] [--json]  # versions, replicas, traffic sh
 muster promote <svc> [--to N|--full] [--yes] [--json]  # continue a paused rollout
 muster abort <svc> [--yes] [--json]   # 100% traffic back to stable, candidate to 0
 muster setup --update --strategy api=canary  # switch a service's strategy + regenerate hooks
+muster setup --cmd web="python3 app.py"     # dev/bare start command ("start" in muster.json → MUSTER_START_CMD)
 muster explain                 # explain the last failure (offline rules engine)
 muster explain api             # explain a service's newest log
 muster explain --log FILE      # explain any log (works outside a project)
@@ -50,7 +51,7 @@ muster insights --json         # machine-readable (muster-tui, dashboard)
 muster insights --fix [--yes]  # apply safe fixes (missing .dockerignore entries)
 muster history --all           # show full history (not just recent)
 muster history api             # show history for one service
-muster doctor      # run project diagnostics (6 categories)
+muster doctor      # run project diagnostics (8 categories, + environment with muster env)
 muster doctor --fix            # safe fixes auto (permissions, stale PIDs/locks, old logs, .dockerignore); others ask
 muster doctor --fix --yes      # run every available fix without asking
 muster cleanup     # clean stuck processes + old logs
@@ -77,7 +78,7 @@ muster ask --provider anthropic|openai|ollama [--model M] [q]   # your own AI (n
 muster ask --provider openai-compatible --base-url URL --model M  # OpenRouter, LM Studio, vLLM, Groq…
 muster settings --global ai.provider P / ai.model M / ai.base_url U   # make BYO the default (off = hosted)
 muster settings --global ai.api_key set   # key → keychain (prompt or stdin; never argv/settings.json)
-muster fleet init              # create fleet config
+muster fleet init              # create fleet config (~/.muster/fleets/)
 muster fleet add <name> user@host  # add machine (--mode, --transport, --port, --path, --key)
 muster fleet remove <name>     # remove machine
 muster fleet group <name> <machines...>  # create machine group
@@ -221,7 +222,7 @@ Edit via `muster settings` (TUI) or `muster settings --global <key> <value>` (sc
 
 Service keys map to hook directories. Health types: `http`, `tcp`, `command`; disabled via `"enabled": false`. `deploy_order` controls sequencing (infra services auto-sorted first when no explicit `--order`). `skip_deploy: true` excludes a service from `muster deploy` (auto-set for file-detected services not found as k8s deployments). Credential modes: `off`, `save` (keychain), `session` (memory), `always` (prompt every time) — never stored in config or git. Service keys with hyphens work (jq bracket notation via `_jq_quote()`).
 
-K8s config: per-service `"k8s": {"deployment": "waity-api", "namespace": "waity"}`. Hooks read `MUSTER_K8S_DEPLOYMENT`, `MUSTER_K8S_NAMESPACE`, `MUSTER_K8S_SERVICE` env vars at runtime (exported by deploy/status/rollback commands from muster.json). `MUSTER_K8S_SERVICE` auto-converts underscores to hyphens (e.g., service key `api_v1` → `MUSTER_K8S_SERVICE=api-v1`) since k8s doesn't allow underscores in resource names. Change deployment name in config, all hooks update automatically. Optional `"deploy_timeout": 300` per-service (default 120) → exported as `MUSTER_DEPLOY_TIMEOUT` to every stack's hooks (when set), used in k8s templates. Optional `"deploy_mode"` per-service → exported as `MUSTER_DEPLOY_MODE`.
+K8s config: per-service `"k8s": {"deployment": "waity-api", "namespace": "waity"}`. Hooks read `MUSTER_K8S_DEPLOYMENT`, `MUSTER_K8S_NAMESPACE`, `MUSTER_K8S_SERVICE` env vars at runtime (exported by deploy/status/rollback commands from muster.json). `MUSTER_K8S_SERVICE` auto-converts underscores to hyphens (e.g., service key `api_v1` → `MUSTER_K8S_SERVICE=api-v1`) since k8s doesn't allow underscores in resource names. Change deployment name in config, all hooks update automatically. Optional `"deploy_timeout": 300` per-service (default 120) → exported as `MUSTER_DEPLOY_TIMEOUT` to every stack's hooks (when set), used in k8s templates. Optional `"deploy_mode"` per-service → exported as `MUSTER_DEPLOY_MODE`. Optional `"start"` per-service (dev/bare start command, `muster setup --cmd svc="…"`) → always exported as `MUSTER_START_CMD` (empty when unset, so it never leaks between services); dev/bare hooks use `${MUSTER_START_CMD:-<generated default>}`.
 
 K8s infra services use `kubectl rollout restart` (not `kubectl set image`) — they deploy whatever image version is in the YAML manifest, avoiding accidental `:latest` pulls.
 
@@ -310,11 +311,11 @@ Per-service `"strategy"` in muster.json (`rolling` default, `blue-green`, `canar
 
 ## Dev Stack
 
-Stack type `dev` for local development. App services use PID-managed background processes (`.muster/pids/`), infra services use docker compose. Templates in `templates/hooks/dev/` and `dev/infra/`. Scanner detects dev commands from project files (package.json → npm, go.mod → go run, requirements.txt → Django/FastAPI/Flask, etc.) via `_scan_detect_dev_cmds()` in `lib/core/scanner.sh`. `muster dev` (`lib/commands/dev.sh`) deploys all services then enters a health-watch loop (5s interval), with Ctrl+C triggering cleanup of all services.
+Stack type `dev` for local development. App services use PID-managed background processes (`.muster/pids/`), infra services use docker compose. Templates in `templates/hooks/dev/` and `dev/infra/`. Scanner detects dev commands from project files (package.json → npm, go.mod → go run, requirements.txt → Django/FastAPI/Flask, etc.) via `_scan_detect_dev_cmds()` in `lib/core/scanner.sh`. Dev app hooks record good deploys (clean git tree) in `.muster/pids/<svc>.deployed`; a deploy whose process dies restarts the last good commit from a `git archive` snapshot (`.muster/pids/<svc>.prev`) and fails, and rollback restores that commit's files (`git restore`, branch unchanged, refuses a dirty tree; docs/deploy/hooks.md). `muster dev` (`lib/commands/dev.sh`) deploys all services then enters a health-watch loop (5s interval), with Ctrl+C triggering cleanup of all services.
 
 ## Fleet
 
-Multi-machine deployment via `muster fleet`. Config in `remotes.json` (per-project). Two transports: SSH (direct) and Cloud (WebSocket relay via `muster-tunnel`/`muster-agent`). Two deploy modes: `muster` (remote has muster installed) and `push` (pipe hooks via SSH). Auth tokens stored at `~/.muster/fleet-tokens.json` (600 perms). Auto-pairing for muster mode machines. Sequential or parallel deploy (max 10 concurrent). Dashboard integration shows fleet connectivity. Doctor checks fleet SSH access.
+Multi-machine deployment via `muster fleet`. Config in `~/.muster/fleets/<fleet>/<group>/<project>/project.json` (`lib/core/fleet_config.sh`); a per-project `remotes.json` is legacy, still read and auto-migrated. Two transports: SSH (direct) and Cloud (WebSocket relay via `muster-tunnel`/`muster-agent`). Two deploy modes: `muster` (remote has muster installed) and `push` (pipe hooks via SSH). Auth tokens stored at `~/.muster/fleet-tokens.json` (600 perms). Auto-pairing for muster mode machines. Sequential or parallel deploy (max 10 concurrent). Dashboard integration shows fleet connectivity. Doctor checks fleet SSH access.
 
 Key files: `lib/core/fleet.sh` (config reader, SSH primitives, token storage), `lib/core/cloud.sh` (cloud transport helpers), `lib/core/groups.sh` (global fleet groups CRUD), `lib/commands/fleet.sh` (CLI handler), `lib/commands/fleet_deploy.sh` (deploy execution), `lib/commands/fleet_sync.sh` (file sync), `lib/commands/fleet_agent.sh` (agent monitoring), `lib/commands/fleet_remote.sh` (`fleet test --json`, `fleet logs`, `fleet restart`, `fleet history`, `_fleet_remote_muster`), `lib/agent/muster-agent.sh` (standalone daemon).
 
@@ -358,7 +359,7 @@ Guide: `docs/env.md`. Store layer `lib/core/env_store.sh`; commands `lib/command
 
 ## Groups
 
-Multi-project orchestration via `muster group`. Config in `~/.muster/groups.json` (global). Groups coordinate deploys across multiple projects. Fleet = one project → many machines. Groups = many projects → one coordinated deploy. Both support SSH and cloud transports.
+Multi-project orchestration via `muster group`. Config lives in the same `~/.muster/fleets/` tree (`lib/core/groups.sh`); `~/.muster/groups.json` is legacy, still read when present. Groups coordinate deploys across multiple projects. Fleet = one project → many machines. Groups = many projects → one coordinated deploy. Both support SSH and cloud transports.
 
 ## App Integrity
 

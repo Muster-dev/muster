@@ -5,6 +5,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `muster setup --cmd svc="python3 app.py"` (repeatable) sets a dev/bare service's start command. It is stored once as `"start"` in muster.json and exported to hooks as `MUSTER_START_CMD`, so `deploy.sh` and `rollback.sh` always agree (before, each hook kept its own `START_CMD` copy and setup could leave it empty). On an existing project `--cmd` updates muster.json in place and re-approves it.
+
+### Fixed
+- Help and docs match the code: `muster fleet --help` no longer says `init` creates remotes.json (the config lives in `~/.muster/fleets/`) and lists `deploy --sequential/--rolling`; `muster doctor --help` counts its 8 categories (plus Environment); `muster auth --help` puts `logs` in the read scope like the code and docs/ENGINE-API.md. remotes.json / groups.json are documented as legacy.
+- Installer: when `~/.local/bin` isn't on PATH it offers (default yes) to add the export to `~/.zshrc` / `~/.bashrc` / `~/.profile` based on `$SHELL` (creating `~/.profile` when nothing else exists, never adding it twice); non-interactive installs do it only with `MUSTER_MODIFY_PATH=1`. muster-tui downloads are verified against the release's `checksums.txt`, with a warning when a release has none; sha256 works with `sha256sum` where `shasum` is missing.
+- `muster cloud connect` on a server without systemd or launchd (or when the service install fails) starts `muster-agent run` in the background (PID/log in `~/.muster/`) and explains how to keep it running, and it only says the server "shows up under Servers" after `muster-agent status --connected` succeeds. It says "server" instead of "machine", and `cloud login`/`status` show "Team account" (or the team's name when the relay sends `org_name`) instead of the raw org ID.
+- `muster status` counts services whose hooks wait for approval separately ("1 needs approval") instead of as unhealthy, says when the changed file is muster.json, and no longer prints `Try: muster logs  --tail 50` with the service name missing.
+- `muster rollback` printed "Rolling back <svc>..." twice; a failed deploy left the "0/1 Deploying <svc>..." progress line and the live log box on screen (they are now replaced by a red "<svc> failed" bar, like the success bar).
+- Dev stack: a deploy whose new process dies no longer leaves the app down. If the old version was running, the last successfully deployed commit is restarted from a `git archive` snapshot (your files untouched) and the deploy fails; without a recorded commit the previous command is restarted. Dev rollback now restores the files of the previous successfully deployed commit (branch unchanged, refuses when tracked files have uncommitted changes) instead of just restarting the current code. See docs/deploy/hooks.md.
+- Setup enables a health check for dev/bare services when it knows the port (TCP on the detected port) instead of `"enabled": false`; dev/bare `health.sh` now fails when nothing answers on that port (it only checked the PID before) and no port is guessed when the app gives no clue.
+- Generated hooks `cd` to the project root first, so `muster status` / `deploy` work from any directory (the dev `health.sh` read its PID file relative to the current directory).
+- Bare hooks no longer run `git pull origin main` unconditionally (it failed in repos without a remote): setup enables the per-service `git_pull` when the branch tracks a remote, and muster's pull now runs in the project directory instead of the current one. Without a systemd unit named after the service (or without systemd), bare hooks run the start command under a PID file, or fail with one clear message naming the fix.
+- `muster setup --scan` detects plain apps with no framework or containers (`python3 app.py`/`main.py`/`server.py` with requirements.txt or pyproject.toml, `npm start` / `node server.js`, `go run .` for a lone main.go) as a `dev` service with the port read from the source, instead of "Nothing to deploy". Node projects with only a `start` script now get `npm start` (the `dev`-script check always matched before), and Django uses `python3`.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added

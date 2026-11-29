@@ -7,10 +7,21 @@ MUSTER_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$SCRIPT_DIR/test_helpers.sh"
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# A background `muster-agent run` (fake) may be left by the no-systemd cases
+_cc_cleanup() {
+  local p
+  p=$(cat "$TMP/home/.muster/muster-agent.pid" 2>/dev/null || true)
+  [[ -n "$p" ]] && kill "$p" 2>/dev/null || true
+  pkill -f "$TMP/bin/muster-agent run" 2>/dev/null || true
+  rm -rf "$TMP"
+  return 0
+}
+trap _cc_cleanup EXIT
 export HOME="$TMP/home"
 mkdir -p "$HOME" "$TMP/bin" "$TMP/proj" "$TMP/elsewhere"
 export MUSTER_CLOUD_NO_KEYCHAIN=1 MUSTER_NO_VERIFY=true MUSTER_NO_BROWSER=1 NO_COLOR=1 MUSTER_CONNECT_WAIT=3
+# Pretend there is a service manager unless a case says otherwise
+export MUSTER_SERVICE_MANAGER=systemd
 M="$MUSTER_ROOT/bin/muster"
 CALLS="$TMP/calls"
 
@@ -26,6 +37,7 @@ case "\$1" in
     ;;
   install-service) exit "\${FAKE_SERVICE_RC:-0}" ;;
   status) exit "\${FAKE_STATUS_RC:-0}" ;;
+  run) exec sleep 30 ;;
 esac
 exit 0
 EOF
@@ -67,6 +79,33 @@ _test_contains "pair failure message" "Pairing did not complete" "$out"
 out=$(cd "$TMP/proj" && FAKE_STATUS_RC=3 PATH="$TMP/bin:$PATH" "$M" cloud connect --user-service </dev/null 2>&1) && rc=0 || rc=$?
 _test_eq "not yet connected still exits 0" "0" "$rc"
 _test_contains "warns when not connected" "hasn't connected yet" "$out"
+
+echo "  Only online once the agent is connected"
+out=$(cd "$TMP/proj" && FAKE_STATUS_RC=3 PATH="$TMP/bin:$PATH" "$M" cloud connect --no-service </dev/null 2>&1) && rc=0 || rc=$?
+_test_contains "not running → says it is offline" "shows as offline" "$out"
+_test_not_contains "not running → no 'shows up under Servers'" "now shows up under Servers" "$out"
+_test_not_contains "says server, not machine" "this machine" "$out"
+
+echo "  No systemd/launchd: background agent instead of a service"
+: > "$CALLS"
+out=$(cd "$TMP/proj" && MUSTER_SERVICE_MANAGER=none PATH="$TMP/bin:$PATH" "$M" cloud connect --service </dev/null 2>&1) && rc=0 || rc=$?
+_test_eq "exits 0" "0" "$rc"
+_test_not_contains "no install-service without a service manager" "install-service" "$(cat "$CALLS")"
+_test_contains "explains there's no service manager" "No systemd or launchd" "$out"
+_test_contains "runs the agent in the background" "running in the background" "$out"
+_bg_pid=$(cat "$HOME/.muster/muster-agent.pid" 2>/dev/null || true)
+_test "background agent is alive" kill -0 "${_bg_pid:-999999}"
+_test_contains "says how to keep it running" "@reboot" "$out"
+_test_contains "online after status --connected" "now shows up under Servers" "$out"
+kill "$_bg_pid" 2>/dev/null || true
+rm -f "$HOME/.muster/muster-agent.pid"
+
+: > "$CALLS"
+out=$(cd "$TMP/proj" && FAKE_SERVICE_RC=1 PATH="$TMP/bin:$PATH" "$M" cloud connect --user-service </dev/null 2>&1) && rc=0 || rc=$?
+_test_contains "service install failure → background fallback" "starting muster-agent in the background instead" "$out"
+_test_contains "fallback agent started" "run" "$(cat "$CALLS")"
+kill "$(cat "$HOME/.muster/muster-agent.pid" 2>/dev/null)" 2>/dev/null || true
+rm -f "$HOME/.muster/muster-agent.pid"
 
 out=$(PATH="$TMP/bin:$PATH" "$M" cloud connect --project "$TMP/nope" </dev/null 2>&1) && rc=0 || rc=$?
 _test_eq "missing project dir exits 1" "1" "$rc"

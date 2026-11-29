@@ -762,10 +762,10 @@ _setup_noninteractive() {
     fi
   fi
 
-  # ── Dev stack: detect start commands ──
-  if [[ "${stack:-}" == "dev" ]]; then
+  # ── Dev / bare stack: detect start commands ──
+  if [[ "${stack:-}" == "dev" || "${stack:-}" == "bare" ]]; then
     _scan_detect_dev_cmds "$project_path"
-    mkdir -p "${project_path}/.muster/pids"
+    [[ "${stack:-}" == "dev" ]] && mkdir -p "${project_path}/.muster/pids"
   fi
 
   # ── Parse explicit services ──
@@ -897,6 +897,13 @@ _setup_noninteractive() {
     _gp_vals[${#_gp_vals[@]}]="$gp_rest"
     gpi=$((gpi + 1))
   done
+
+  # Upstream of the current branch (bare: enables git_pull), e.g. origin/main
+  local _bare_upstream=""
+  if [[ "$stack" == "bare" ]]; then
+    _bare_upstream=$(git -C "$project_path" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
+    [[ "$_bare_upstream" == */* ]] || _bare_upstream=""
+  fi
 
   # ── Build services JSON ──
   local services_json="{"
@@ -1066,6 +1073,12 @@ _setup_noninteractive() {
       fi
       li=$((li + 1))
     done
+    # Bare servers pull before deploying, but only when the branch tracks a
+    # remote (the old template ran `git pull origin main` unconditionally)
+    if [[ -z "$git_pull_json" && "$stack" == "bare" && -n "$_bare_upstream" ]] && ! _is_infra_service "$svc"; then
+      git_pull_json=",\"git_pull\":{\"enabled\":true,\"remote\":\"${_bare_upstream%%/*}\",\"branch\":\"${_bare_upstream#*/}\"}"
+      _setup_notice "${key}: git pull ${_bare_upstream%%/*} ${_bare_upstream#*/} runs before each deploy (\"git_pull\" in muster.json)"
+    fi
 
     [[ "$first" == "true" ]] && first=false || services_json+=","
     local strategy_json="" _st_type
@@ -1109,7 +1122,7 @@ _setup_noninteractive() {
     _detected_k8s=$(scan_get_path "$svc" "k8s_dir")
 
     # Extract port from health spec for this service
-    local _svc_port="8080"
+    local _svc_port="8080" _svc_port_found=false
     local _hi=0
     while (( _hi < ${#_h_keys[@]} )); do
       if [[ "${_h_keys[$_hi]}" == "$svc" || "${_h_keys[$_hi]}" == "$key" ]]; then
@@ -1119,10 +1132,10 @@ _setup_noninteractive() {
         case "$_h_type" in
           http)
             local _hp="${_h_args#*:}"
-            [[ -n "$_hp" && "$_hp" != "${_h_args%%:*}" ]] && _svc_port="$_hp"
+            [[ -n "$_hp" && "$_hp" != "${_h_args%%:*}" ]] && { _svc_port="$_hp"; _svc_port_found=true; }
             ;;
           tcp)
-            [[ -n "$_h_args" ]] && _svc_port="$_h_args"
+            [[ -n "$_h_args" ]] && { _svc_port="$_h_args"; _svc_port_found=true; }
             ;;
         esac
         break
@@ -1138,7 +1151,7 @@ _setup_noninteractive() {
       if [[ -n "$_auto_h" ]]; then
         local _auto_port=""
         _auto_port=$(_setup_health_port "$_auto_h")
-        [[ -n "$_auto_port" ]] && _svc_port="$_auto_port"
+        [[ -n "$_auto_port" ]] && { _svc_port="$_auto_port"; _svc_port_found=true; }
       fi
     fi
 
@@ -1150,13 +1163,22 @@ _setup_noninteractive() {
 
     # Resolve dev start command + port
     local _start_cmd=""
-    if [[ "$stack" == "dev" ]]; then
-      _start_cmd=$(scan_get_dev_cmd "$svc")
+    if [[ "$stack" == "dev" || "$stack" == "bare" ]] && ! _is_infra_service "$svc"; then
+      _start_cmd=$(_setup_cmd_for "$svc" "$key")
+      [[ -z "$_start_cmd" ]] && _start_cmd=$(scan_get_dev_cmd "$svc")
       [[ -z "$_start_cmd" ]] && _start_cmd=$(scan_get_dev_cmd "$key")
+      _setup_note_start "$key" "$_start_cmd"
+    fi
+    if [[ "$stack" == "dev" || "$stack" == "bare" ]] && ! _is_infra_service "$svc"; then
       local _dev_port
       _dev_port=$(scan_get_dev_port "$svc")
       [[ -z "$_dev_port" ]] && _dev_port=$(scan_get_dev_port "$key")
-      [[ -n "$_dev_port" ]] && _svc_port="$_dev_port"
+      if [[ -n "$_dev_port" ]]; then
+        _svc_port="$_dev_port"
+      elif [[ "$_svc_port_found" == "false" ]]; then
+        # Unknown port: the hooks check the process only (no guessed 8080)
+        _svc_port=""
+      fi
     fi
 
     _setup_copy_hooks "$stack" "$key" "$svc" "$hook_dir" \
@@ -1171,6 +1193,7 @@ _setup_noninteractive() {
   _setup_write_config "$config_path" "$project_name" "$services_json" "$deploy_order_json"
   _setup_txn_checkpoint "after-hooks"
   _setup_txn_commit || return 1
+  _setup_apply_starts "$project_path"
   config_path="${project_path}/muster.json"
 
   # .gitignore
@@ -1208,6 +1231,96 @@ _FLAG_CREDS=()
 _FLAG_REMOTE=()
 _FLAG_GIT_PULL=()
 _FLAG_STRATEGY=()
+_FLAG_CMD=()
+
+# Start commands to store as "start" in muster.json after the commit:
+# parallel arrays of service key / command (filled where hooks are generated)
+_SETUP_START_KEYS=()
+_SETUP_START_CMDS=()
+_setup_note_start() {
+  [[ -n "$1" && -n "$2" ]] || return 0
+  _SETUP_START_KEYS[${#_SETUP_START_KEYS[@]}]="$1"
+  _SETUP_START_CMDS[${#_SETUP_START_CMDS[@]}]="$2"
+}
+
+# Start command given with --cmd for a service (svc or its key), else ""
+_setup_cmd_for() {
+  local i=0 spec
+  while (( i < ${#_FLAG_CMD[@]} )); do
+    spec="${_FLAG_CMD[$i]}"
+    if [[ "${spec%%=*}" == "$1" || "${spec%%=*}" == "${2:-$1}" ]]; then
+      printf '%s' "${spec#*=}"
+      return 0
+    fi
+    i=$(( i + 1 ))
+  done
+}
+
+# Write start commands into muster.json: generated ones only where the
+# service has none yet (re-runs keep your edits), --cmd ones always.
+# Usage: _setup_apply_starts project_path
+_setup_apply_starts() {
+  local cfg="${1}/muster.json"
+  [[ -f "$cfg" ]] || cfg="${1}/deploy.json"
+  [[ -f "$cfg" ]] && has_cmd jq || return 0
+  local tmp="${cfg}.start.$$" i=0 spec svc
+  cp "$cfg" "$tmp" || return 1
+  while (( i < ${#_SETUP_START_KEYS[@]} )); do
+    jq --arg s "${_SETUP_START_KEYS[$i]}" --arg c "${_SETUP_START_CMDS[$i]}" \
+      'if (.services[$s] != null and (.services[$s].start // "") == "") then .services[$s].start = $c else . end' \
+      "$tmp" > "${tmp}.2" && mv "${tmp}.2" "$tmp"
+    i=$(( i + 1 ))
+  done
+  i=0
+  while (( i < ${#_FLAG_CMD[@]} )); do
+    spec="${_FLAG_CMD[$i]}"
+    svc="${spec%%=*}"
+    i=$(( i + 1 ))
+    jq --arg s "$svc" --arg c "${spec#*=}" \
+      'if .services[$s] != null then .services[$s].start = $c else . end' \
+      "$tmp" > "${tmp}.2" && mv "${tmp}.2" "$tmp"
+  done
+  if cmp -s "$tmp" "$cfg"; then
+    rm -f "$tmp"
+  else
+    mv "$tmp" "$cfg"
+  fi
+  return 0
+}
+
+# --cmd on an existing project (no --scan / --services): set "start" in
+# place and re-approve the config. Usage: _setup_apply_cmds_in_place dir
+_setup_apply_cmds_in_place() {
+  local project_path
+  project_path=$(cd "${1:-.}" 2>/dev/null && pwd) || { err "No such directory: ${1}"; return 1; }
+  local cfg="${project_path}/muster.json"
+  [[ -f "$cfg" ]] || cfg="${project_path}/deploy.json"
+  [[ -f "$cfg" ]] || { err "No muster.json in ${project_path} — run muster setup first"; return 1; }
+  _need_cmd jq || return 1
+  local i=0 spec svc
+  while (( i < ${#_FLAG_CMD[@]} )); do
+    spec="${_FLAG_CMD[$i]}"
+    svc="${spec%%=*}"
+    i=$(( i + 1 ))
+    if [[ "$(jq -r --arg s "$svc" '.services | has($s)' "$cfg")" != "true" ]]; then
+      _unknown_service "$svc" 2>/dev/null || err "Unknown service: ${svc}"
+      return 1
+    fi
+  done
+  _SETUP_START_KEYS=()
+  _SETUP_START_CMDS=()
+  _setup_apply_starts "$project_path" || return 1
+  source "$MUSTER_ROOT/lib/core/hook_security.sh"
+  _hook_manifest_generate "$project_path"
+  i=0
+  while (( i < ${#_FLAG_CMD[@]} )); do
+    spec="${_FLAG_CMD[$i]}"
+    ok "${spec%%=*}: start command set to ${spec#*=}"
+    i=$(( i + 1 ))
+  done
+  printf '  %bdeploy.sh and rollback.sh read it as $MUSTER_START_CMD.%b\n' "${DIM}" "${RESET}"
+  return 0
+}
 
 # Strategy given with --strategy for a service (svc or its key), else ""
 _setup_strategy_for() {
@@ -1232,6 +1345,9 @@ cmd_setup() {
   _FLAG_REMOTE=()
   _FLAG_GIT_PULL=()
   _FLAG_STRATEGY=()
+  _FLAG_CMD=()
+  _SETUP_START_KEYS=()
+  _SETUP_START_CMDS=()
   _SETUP_TXN_MODE="fresh"
   _SETUP_NOTICES=()
   local has_flags=false
@@ -1259,6 +1375,13 @@ cmd_setup() {
         _FLAG_GIT_PULL[${#_FLAG_GIT_PULL[@]}]="$2"; shift 2 ;;
       --strategy)
         _FLAG_STRATEGY[${#_FLAG_STRATEGY[@]}]="$2"; shift 2 ;;
+      --cmd)
+        if [[ "${2:-}" != *=* || -z "${2%%=*}" || -z "${2#*=}" ]]; then
+          err "--cmd needs svc=command (got \"${2:-}\")"
+          try_hint "muster setup --cmd web=\"python3 app.py\""
+          return 1
+        fi
+        _FLAG_CMD[${#_FLAG_CMD[@]}]="$2"; shift 2 ;;
       --name|-n)
         flag_name="$2"; shift 2 ;;
       --namespace)
@@ -1289,6 +1412,9 @@ cmd_setup() {
         echo "  --strategy <spec>     Per-service strategy: svc=rolling|blue-green|canary"
         echo "                        (k8s services). With --update alone it switches an"
         echo "                        existing service and regenerates its unedited hooks"
+        echo "  --cmd <spec>          Start command (dev/bare): svc=\"python3 app.py\""
+        echo "                        (repeatable). Stored as \"start\" in muster.json;"
+        echo "                        alone, it updates an existing project in place"
         echo "  --namespace <ns>      Kubernetes namespace (default: default)"
         echo "  --name, -n <name>     Project name (default: directory basename)"
         echo "  --force, -f           Start over: regenerate muster.json and hooks"
@@ -1323,6 +1449,7 @@ cmd_setup() {
         echo "  muster setup --scan --health api=http:/health:3000 --name myapp"
         echo "  muster setup --scan --dry-run --json    Preview detected services as JSON"
         echo "  muster setup --update --strategy api=canary   Switch api to canary deploys"
+        echo "  muster setup --cmd web=\"python3 app.py\"     Set web's start command"
         return 0
         ;;
       *)
@@ -1344,6 +1471,13 @@ cmd_setup() {
   if (( ${#_FLAG_STRATEGY[@]} > 0 )) && [[ "$flag_scan" != "true" && -z "$flag_services" ]]; then
     source "$MUSTER_ROOT/lib/commands/setup_strategy.sh"
     _setup_apply_strategies "${flag_path:-.}"
+    return $?
+  fi
+
+  # --cmd on an existing project (no scan / service list): set it in place
+  if (( ${#_FLAG_CMD[@]} > 0 )) && [[ "$flag_scan" != "true" && -z "$flag_services" ]] && \
+     [[ -f "${flag_path:-.}/muster.json" || -f "${flag_path:-.}/deploy.json" ]] && [[ "$flag_force" != "true" ]]; then
+    _setup_apply_cmds_in_place "${flag_path:-.}"
     return $?
   fi
 
@@ -1980,6 +2114,7 @@ cmd_setup() {
       if [[ "$stack" == "dev" ]]; then
         _start_cmd_i=$(scan_get_dev_cmd "$svc")
         [[ -z "$_start_cmd_i" ]] && _start_cmd_i=$(scan_get_dev_cmd "$key")
+        _is_infra_service "$svc" || _setup_note_start "$key" "$_start_cmd_i"
       fi
       if [[ "$_hook_format" == "just" ]]; then
         _setup_copy_justfile "$key" "$svc" "$hook_dir" "${_svc_ports[$_si]:-8080}"
@@ -1997,6 +2132,7 @@ cmd_setup() {
     # Write muster.json (without absolute root path)
     _setup_write_config "$config_path" "$project_name" "$services_json" "$deploy_order_json"
     _setup_txn_commit || return 1
+    _setup_apply_starts "$project_path"
     config_path="${project_path}/muster.json"
 
     # .gitignore
@@ -2355,6 +2491,7 @@ _setup_manual_flow() {
     if [[ "$stack" == "dev" ]]; then
       _start_cmd_m=$(scan_get_dev_cmd "$svc")
       [[ -z "$_start_cmd_m" ]] && _start_cmd_m=$(scan_get_dev_cmd "$key")
+      _is_infra_service "$svc" || _setup_note_start "$key" "$_start_cmd_m"
     fi
     if [[ "$_hook_format" == "just" ]]; then
       _setup_copy_justfile "$key" "$svc" "$hook_dir" "${_svc_ports[$_si]:-8080}"
@@ -2370,6 +2507,7 @@ _setup_manual_flow() {
   # Write muster.json (without absolute root path)
   _setup_write_config "$config_path" "$project_name" "$services_json" "$deploy_order_json"
   _setup_txn_commit || return 1
+  _setup_apply_starts "$project_path"
   config_path="${project_path}/muster.json"
 
   _setup_update_gitignore "$project_path"

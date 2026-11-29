@@ -387,6 +387,16 @@ scan_project() {
     _SCAN_STACK="bare"
   else
     _SCAN_STACK=""
+    # No containers or units: a plain app (python3 app.py, npm start,
+    # go run .) runs as a PID-managed process on the dev stack.
+    _scan_detect_dev_cmds "$dir"
+    if (( ${#_SCAN_DEV_CMDS[@]} > 0 )); then
+      _SCAN_STACK="dev"
+      local _de
+      for _de in "${_SCAN_DEV_CMDS[@]}"; do
+        _scan_add_service "${_de%%|*}"
+      done
+    fi
   fi
 }
 
@@ -1776,31 +1786,63 @@ scan_get_k8s_name() {
 # Dev stack: detect start commands for local development
 # ══════════════════════════════════════════════════════════════
 
+# Port a plain app listens on, read from its source (empty when not obvious).
+# Matches PORT defaults (`PORT || 3000`, `getenv("PORT", 8000)`), `port = 8000`,
+# `listen(3000)`, `ListenAndServe(":8080")` and `HTTPServer(("", 8000), …)`.
+# Usage: _scan_src_port file...
+_scan_src_port() {
+  local f m
+  for f in "$@"; do
+    [[ -f "$f" ]] || continue
+    m=$(grep -oiE "(port['\"]?[[:space:]]*(\|\||,|or|:-|\?\?)[[:space:]]*['\"]?[0-9]{2,5}|(^|[^a-z_])port[[:space:]]*[:=][[:space:]]*['\"]?[0-9]{2,5}|listen\([[:space:]]*['\"]?[^'\"0-9]*[0-9]{2,5}|ListenAndServe\([[:space:]]*\"[^\"]*:[0-9]{2,5}|\(\([[:space:]]*['\"][^'\"]*['\"],[[:space:]]*[0-9]{2,5}\))" \
+      "$f" 2>/dev/null | head -1 | grep -oE '[0-9]{2,5}' | tail -1)
+    if [[ -n "$m" ]] && (( m > 0 && m <= 65535 )); then
+      echo "$m"
+      return 0
+    fi
+  done
+  return 0
+}
+
+# First existing file of the given names in dir (prints the name)
+_scan_first_file() {
+  local dir="$1" f
+  shift
+  for f in "$@"; do
+    [[ -f "${dir}/${f}" ]] && { echo "$f"; return 0; }
+  done
+  return 0
+}
+
 # Detect dev start commands from language/framework files
-# Populates _SCAN_DEV_CMDS with "service|start_cmd|default_port"
+# Populates _SCAN_DEV_CMDS with "service|start_cmd|port". The port is empty
+# unless the framework default or the source makes it clear (it drives the
+# health check, so a guess would fail it); known ports go to _SCAN_PORTS.
 # Usage: _scan_detect_dev_cmds "/path/to/project"
 _scan_detect_dev_cmds() {
   local dir="$1"
   _SCAN_DEV_CMDS=()
+  local svc_name
+  svc_name=$(basename "$dir")
 
-  # Node.js
+  # Node.js (package.json, or a plain server.js/index.js/app.js)
+  local node_entry
+  node_entry=$(_scan_first_file "$dir" server.js index.js app.js main.js)
   if [[ -f "${dir}/package.json" ]]; then
-    local dev_cmd="npm run dev" dev_port="3000"
+    local dev_cmd="npm run dev" dev_port=""
 
-    # Check for dev script, fallback to start
-    local has_dev=""
-    has_dev=$(grep -c '"dev"' "${dir}/package.json" 2>/dev/null || echo "0")
-    if [[ "$has_dev" == "0" ]]; then
-      local has_start=""
-      has_start=$(grep -c '"start"' "${dir}/package.json" 2>/dev/null || echo "0")
-      if [[ "$has_start" != "0" ]]; then
-        dev_cmd="npm start"
+    # Check for dev script, fallback to start, then a plain entry file
+    if ! grep -q '"dev"[[:space:]]*:' "${dir}/package.json" 2>/dev/null; then
+      dev_cmd="npm start"
+      if ! grep -q '"start"[[:space:]]*:' "${dir}/package.json" 2>/dev/null && [[ -n "$node_entry" ]]; then
+        dev_cmd="node ${node_entry}"
       fi
     fi
 
     # Detect port from scripts
     local port_match=""
     port_match=$(grep -oE '([-]-port[= ]+|[[:space:]"]-p[= ]+|PORT=)[0-9]+' "${dir}/package.json" 2>/dev/null | head -1 | grep -oE '[0-9]+' || true)
+    [[ -z "$port_match" && -n "$node_entry" ]] && port_match=$(_scan_src_port "${dir}/${node_entry}")
     [[ -n "$port_match" ]] && dev_port="$port_match"
 
     # Framework port defaults
@@ -1811,14 +1853,16 @@ _scan_detect_dev_cmds() {
       [[ -z "$port_match" ]] && dev_port="3000"
     fi
 
-    local svc_name
-    svc_name=$(basename "$dir")
     _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|${dev_cmd}|${dev_port}"
+  elif [[ -n "$node_entry" ]] && grep -qE 'require\(|import |listen\(' "${dir}/${node_entry}" 2>/dev/null; then
+    local np
+    np=$(_scan_src_port "${dir}/${node_entry}")
+    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|node ${node_entry}|${np}"
   fi
 
-  # Go
-  if [[ -f "${dir}/go.mod" ]]; then
-    local dev_cmd="go run ." dev_port="8080"
+  # Go (go.mod, or a plain main.go)
+  if [[ -f "${dir}/go.mod" || -f "${dir}/main.go" ]]; then
+    local dev_cmd="go run ." dev_port=""
 
     # Check for cmd/*/main.go pattern
     local cmd_main=""
@@ -1828,43 +1872,51 @@ _scan_detect_dev_cmds() {
       cmd_dir=$(dirname "$cmd_main")
       cmd_dir="${cmd_dir#${dir}/}"
       dev_cmd="go run ./${cmd_dir}"
+    else
+      cmd_main="${dir}/main.go"
     fi
+    local gp
+    gp=$(_scan_src_port "$cmd_main")
+    [[ -n "$gp" ]] && dev_port="$gp"
 
-    local svc_name
-    svc_name=$(basename "$dir")
     _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|${dev_cmd}|${dev_port}"
   fi
 
-  # Python
-  if [[ -f "${dir}/requirements.txt" || -f "${dir}/pyproject.toml" ]]; then
+  # Python (requirements.txt / pyproject.toml, or a plain app.py / server.py)
+  local py_entry
+  py_entry=$(_scan_first_file "$dir" app.py main.py server.py)
+  if [[ -f "${dir}/requirements.txt" || -f "${dir}/pyproject.toml" || \
+        -f "${dir}/app.py" || -f "${dir}/server.py" ]]; then
     local dev_cmd="" dev_port="8000"
 
     if [[ -f "${dir}/manage.py" ]]; then
       # Django
-      dev_cmd="python manage.py runserver 0.0.0.0:${dev_port}"
-    elif grep -q 'uvicorn' "${dir}/requirements.txt" 2>/dev/null || \
-         grep -q 'uvicorn' "${dir}/pyproject.toml" 2>/dev/null; then
+      dev_cmd="python3 manage.py runserver 0.0.0.0:${dev_port}"
+    elif grep -qi 'uvicorn' "${dir}/requirements.txt" 2>/dev/null || \
+         grep -qi 'uvicorn' "${dir}/pyproject.toml" 2>/dev/null; then
       # FastAPI / uvicorn
       local app_module="main:app"
       [[ -f "${dir}/app/main.py" ]] && app_module="app.main:app"
       dev_cmd="uvicorn ${app_module} --reload --host 0.0.0.0 --port ${dev_port}"
-    elif grep -q 'flask' "${dir}/requirements.txt" 2>/dev/null || \
-         grep -q 'flask' "${dir}/pyproject.toml" 2>/dev/null; then
+    elif grep -qi 'flask' "${dir}/requirements.txt" 2>/dev/null || \
+         grep -qi 'flask' "${dir}/pyproject.toml" 2>/dev/null; then
       # Flask
       dev_port="5000"
       dev_cmd="flask run --host 0.0.0.0 --port ${dev_port} --reload"
+    elif [[ -n "$py_entry" ]]; then
+      # Plain Python app: run the entry file, port only if the source shows it
+      dev_cmd="python3 ${py_entry}"
+      dev_port=$(_scan_src_port "${dir}/${py_entry}")
     else
-      dev_cmd="python -m http.server ${dev_port}"
+      dev_cmd="python3 -m http.server ${dev_port}"
     fi
 
-    local svc_name
-    svc_name=$(basename "$dir")
     _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|${dev_cmd}|${dev_port}"
   fi
 
   # Rust
   if [[ -f "${dir}/Cargo.toml" ]]; then
-    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="$(basename "$dir")|cargo run|8080"
+    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|cargo run|"
   fi
 
   # Ruby
@@ -1874,13 +1926,21 @@ _scan_detect_dev_cmds() {
       dev_cmd="bundle exec ruby app.rb"
       dev_port="4567"
     fi
-    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="$(basename "$dir")|${dev_cmd}|${dev_port}"
+    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|${dev_cmd}|${dev_port}"
   fi
 
   # Java
   if [[ -f "${dir}/pom.xml" ]]; then
-    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="$(basename "$dir")|mvn spring-boot:run|8080"
+    _SCAN_DEV_CMDS[${#_SCAN_DEV_CMDS[@]}]="${svc_name}|mvn spring-boot:run|8080"
   fi
+
+  # Known ports become a TCP health check (scan_infer_health)
+  local _e _p
+  for _e in ${_SCAN_DEV_CMDS[@]+"${_SCAN_DEV_CMDS[@]}"}; do
+    _p="${_e##*|}"
+    [[ -n "$_p" ]] && _scan_add_port "${_e%%|*}" "$_p"
+  done
+  return 0
 }
 
 # Look up dev start command for a service

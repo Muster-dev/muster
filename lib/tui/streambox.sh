@@ -263,5 +263,12 @@ stream_in_box() {
   wait "$cmd_pid"
   local _sib_rc=$?
   _MUSTER_ACTIVE_PID=""
+  # Caller asked for the box (and N lines above it, e.g. a progress bar) to be
+  # erased so it can print the final state in their place
+  if [[ "${_SIB_ERASE_ABOVE:-}" =~ ^[0-9]+$ ]]; then
+    printf "\033[%dA\r" $(( box_lines + 3 + _SIB_ERASE_ABOVE ))
+    tput ed 2>/dev/null || printf '\033[J'
+    _SIB_ERASED=true
+  fi
   return $_sib_rc
 }

@@ -2,6 +2,9 @@
 set -euo pipefail
 # Deploy {{SERVICE_NAME}} via Docker
 
+# Run from the project root (hooks live in .muster/hooks/<service>/)
+_root="${0%/.muster/hooks/*}"; [[ "$_root" != "$0" && -d "$_root" ]] && cd "$_root"
+
 SERVICE="{{SERVICE_NAME}}"
 TAG="${IMAGE_TAG:-latest}"
 : "${SERVICE:?SERVICE is required}"
