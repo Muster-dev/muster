@@ -122,6 +122,22 @@ _test_eq "timeout fix doubles deploy_timeout" "_hints_fix_timeout api 240" "$HIN
 (cd "$PROJ" && hints_run_fix --yes >/dev/null)
 _test_eq "deploy_timeout written" "240" "$(jq -r '.services.api.deploy_timeout' "$PROJ/muster.json")"
 
+# A built-in fix re-approves the muster.json it changed (only if approved before)
+printf '#!/usr/bin/env bash\necho ok\n' > "$PROJ/.muster/hooks/api/deploy.sh"
+(cd "$PROJ" && "$MUSTER_BIN" hooks approve --yes </dev/null >/dev/null 2>&1)
+hints_match_text "x" 124 api || true
+_out=$(cd "$PROJ" && hints_run_fix --yes 2>&1)
+_test_eq "fix raised deploy_timeout again" "480" "$(jq -r '.services.api.deploy_timeout' "$PROJ/muster.json")"
+_test_contains "says muster.json was re-approved" "Re-approved muster.json" "$_out"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" hooks status </dev/null 2>&1)
+_test_contains "muster.json still approved after the fix" "✓ muster.json" "$_out"
+jq '.services.api.name = "Edited by hand"' "$PROJ/muster.json" > "$PROJ/muster.json.tmp" && mv "$PROJ/muster.json.tmp" "$PROJ/muster.json"
+hints_match_text "x" 124 api || true
+_out=$(cd "$PROJ" && hints_run_fix --yes 2>&1)
+_test_not_contains "unapproved edit is not re-approved" "Re-approved" "$_out"
+_out=$(cd "$PROJ" && "$MUSTER_BIN" hooks status </dev/null 2>&1)
+_test_contains "muster.json still needs approval" "muster.json — changed since approval" "$_out"
+
 # Health: wrong port (the service's PID listens elsewhere)
 sleep 300 &
 _fake_pid=$!

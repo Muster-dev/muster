@@ -66,6 +66,11 @@ _hr ssh_timeout 'ssh: connect to host .*(timed out|No route to host|Network is u
   "Couldn't open an SSH connection to the remote host (timeout, DNS or network)." \
   "Check the host name and port, that you're on the right network/VPN, and that sshd is running. Test with: ssh -v <user>@<host>"
 
+# sudo without a terminal (CI, Fleet Cloud agent, scripts)
+_hr sudo_noninteractive 'sudo: a terminal is required|sudo: a password is required|no tty present and no askpass program specified|sudo: no tty present' \
+  "A hook ran sudo, but sudo wanted a password and there was no terminal to type it in (CI, the Fleet Cloud agent, or a script)." \
+  "Don't store the password anywhere. Let the deploy user run just those commands without one: a narrow /etc/sudoers.d/<project>-deploy rule (NOPASSWD, exact commands, checked with visudo -cf). See docs/deploy/hooks.md, \"Hooks that need sudo\"."
+
 # Docker daemon / socket
 _hr docker_sock_permission 'permission denied.*docker\.sock|Got permission denied while trying to connect to the Docker daemon' \
   "Your user isn't allowed to talk to the Docker daemon." \
@@ -958,15 +963,47 @@ hints_run_fix() {
   else
     printf '  %bRunning:%b %s\n' "${DIM}" "${RESET}" "$(_hints_fix_display)"
   fi
-  local dir rc=0
+  local dir rc=0 cfg_approved=false
   dir=$(_hints_project_dir)
+  # Built-in fixes edit muster.json; note whether it was approved first
+  [[ "$HINT_FIX_CMD" == _hints_fix_* ]] && _hints_config_approved "$dir" && cfg_approved=true
   ( cd "$dir" 2>/dev/null || true; eval "$HINT_FIX_CMD" ) || rc=$?
   if (( rc == 0 )); then
     ok "Fix applied: ${HINT_FIX_LABEL}"
+    [[ "$cfg_approved" == "true" ]] && _hints_reapprove_config "$dir"
   else
     err "Fix command failed (exit ${rc})"
   fi
   return $rc
+}
+
+# True when the project's muster.json matches its approved hash on this
+# machine (valid manifest, hook security on). Args: project_dir
+_hints_config_approved() {
+  local dir="$1"
+  if ! declare -F _config_integrity_check >/dev/null 2>&1; then
+    [[ -n "${MUSTER_ROOT:-}" && -f "$MUSTER_ROOT/lib/core/hook_security.sh" ]] || return 1
+    source "$MUSTER_ROOT/lib/core/hook_security.sh"
+  fi
+  declare -F global_config_get >/dev/null 2>&1 \
+    && [[ "$(global_config_get "hook_security" 2>/dev/null || true)" == "off" ]] && return 1
+  _hook_trust_exists "$dir" || return 1
+  _hook_manifest_verify_sig "${_HOOK_TRUST_DIR}/hooks.manifest"
+  [[ $? -eq 1 ]] && return 1
+  has_cmd jq || return 1
+  _config_integrity_check "$dir"
+}
+
+# After a built-in fix: re-approve only the muster.json entry, so the next
+# deploy doesn't stop on a change muster made itself. Args: project_dir
+_hints_reapprove_config() {
+  local dir="$1" cfg
+  cfg=$(_hook_config_file "$dir")
+  [[ -n "$cfg" ]] || return 0
+  if _hook_manifest_approve_key "$dir" "_config/${cfg##*/}" "$cfg"; then
+    info "Re-approved ${cfg##*/} on this machine (the change came from this fix)"
+  fi
+  return 0
 }
 
 # Current hint as a JSON object

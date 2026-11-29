@@ -154,6 +154,31 @@ _run "$R" deploy --yes
 _test_contains "host key problem explained" "host key" "$OUT"
 _mock_cmd ssh 'exit 0'
 
+# Hooks that use sudo, no terminal, sudo needs a password: warn, don't block
+SU="$TEST_TMP/sudo"
+_mk "$SU" '{"name":"Web","health":{"enabled":false}}' 'if [[ -n "${NEVER_SET_X:-}" ]]; then sudo systemctl reload nginx; fi
+echo "web started"'
+_mock_cmd sudo 'echo "sudo: a password is required" >&2; exit 1'
+_run "$SU" deploy --yes
+_test_eq "sudo without a password only warns" "0" "$RC"
+_test_contains "warns about sudo with no terminal" "web: hooks use sudo, but sudo needs a password" "$OUT"
+_test_contains "links the sudoers doc" "docs/deploy/hooks.md#hooks-that-need-sudo" "$OUT"
+
+_mock_cmd sudo 'if [[ "$1 $2" == "-n -l" ]]; then echo "    (root) NOPASSWD: /usr/bin/systemctl reload nginx"; exit 0; fi; exit 1'
+_run "$SU" deploy --yes
+_test_not_contains "a NOPASSWD rule silences the warning" "hooks use sudo" "$OUT"
+
+_mock_cmd sudo 'exit 0'
+_run "$SU" deploy --yes
+_test_not_contains "no warning when sudo -n works" "hooks use sudo" "$OUT"
+
+_mock_cmd sudo 'exit 1'
+_mk "$SU" '{"name":"Web","health":{"enabled":false}}' '# sudo systemctl reload nginx (done by hand)
+echo "pseudo-sudoku"'
+_run "$SU" deploy --yes
+_test_not_contains "sudo in a comment or another word is ignored" "hooks use sudo" "$OUT"
+_mock_cmd sudo 'exit 0'
+
 # Deploy failure: "Likely cause / Try" printed and the failure recorded
 _mk "$P" '{"name":"Web","health":{"enabled":false}}' 'echo "Error: listen EADDRINUSE: address already in use :::3000"; exit 1'
 _run "$P" deploy --yes

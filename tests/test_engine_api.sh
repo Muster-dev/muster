@@ -68,6 +68,12 @@ _test_eq "state changed" "changed" "$(printf '%s' "$out" | jq -r '.files[] | sel
 _test_eq "untouched hook approved" "approved" "$(printf '%s' "$out" | jq -r '.files[] | select(.key=="web/health.sh") | .state')"
 _test "approved_at set" bash -c 'printf "%s" "$1" | jq -e ".files[] | select(.key==\"web/health.sh\") | .approved_at | test(\"T\")" >/dev/null' _ "$out"
 _test_eq "config entry" "approved" "$(printf '%s' "$out" | jq -r .config.state)"
+_test_eq "service hooks are not shared" "false" "$(printf '%s' "$out" | jq '[.files[].shared] | any')"
+printf 'X=1\n' > .muster/hooks/_common.sh
+out=$("$M" hooks status --json 2>/dev/null)
+_test_eq "shared file listed as new" "new|true|null" "$(printf '%s' "$out" | jq -r '.files[] | select(.key=="_shared/_common.sh") | "\(.state)|\(.shared)|\(.service)"')"
+_test_contains "shared file is pending" "_shared/_common.sh" "$(printf '%s' "$out" | jq -c .pending)"
+rm -f .muster/hooks/_common.sh
 out=$("$M" hooks approve --json 2>&1) && rc=0 || rc=$?
 _test_eq "approve --json without --yes refused" "1" "$rc"
 _test_contains "says why" "confirmation_required" "$out"
