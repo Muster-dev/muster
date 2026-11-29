@@ -205,4 +205,26 @@ _mus status
 _test_contains "healthy after rollback" "1 healthy" "$OUT"
 (cd "$R" && bash .muster/hooks/gitdev/cleanup.sh >/dev/null 2>&1) || true
 
+# ────────────────────────────────────────
+echo ""
+echo "  Deploy/rollback output — no stale progress line, one Rolling back"
+# ────────────────────────────────────────
+
+F="$TEST_TMP/failing"
+mkdir -p "$F"
+(cd "$F" && "$MUSTER_BIN" setup --stack dev --services web --cmd 'web=exit 3' </dev/null >/dev/null 2>&1)
+_pty=$(python3 "$SCRIPT_DIR/pty_drive.py" "$F" 30 "kill=>What do you want" -- "$MUSTER_BIN" deploy 2>&1) || true
+_test_contains "failed deploy erases the live box + Deploying bar" $'\033[J' "$_pty"
+_test_contains "failed deploy shows a failed progress bar in its place" "web failed" "$_pty"
+_test_eq "the Deploying bar isn't redrawn after the failure" "1" \
+  "$(printf '%s' "$_pty" | grep -c 'Deploying web\.\.\.' || true)"
+
+R2="$TEST_TMP/rb"
+_gen "$R2" dev "sleep 30" ""
+(cd "$R2" && "$MUSTER_BIN" setup --stack dev --services web --cmd 'web=sleep 30' </dev/null >/dev/null 2>&1)
+RC=0
+OUT=$(cd "$R2" && "$MUSTER_BIN" rollback web </dev/null 2>&1) || RC=$?
+_test_eq "rollback (piped) succeeds" "0" "$RC"
+_test_eq "\"Rolling back web\" printed once" "1" "$(printf '%s\n' "$OUT" | grep -c 'Rolling back web')"
+
 _test_summary

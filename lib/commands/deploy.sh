@@ -286,15 +286,17 @@ _deploy_summary() {
 
 # Progress line before/after a service. With ANSI: the redrawing bar.
 # Without (piped / NO_COLOR): one plain "[n/total] name" line per service.
-# Args: current total label [done]
+# Args: current total label [done|error]
 _deploy_progress() {
   if [[ "${MUSTER_ANSI:-true}" == "false" ]]; then
-    [[ "${4:-}" == "done" ]] && return 0
+    [[ "${4:-}" == "done" || "${4:-}" == "error" ]] && return 0
     printf '  [%d/%d] %s\n' "$1" "$2" "$3"
     return 0
   fi
   if [[ "${4:-}" == "done" ]]; then
     progress_bar "$1" "$2" "$3"
+  elif [[ "${4:-}" == "error" ]]; then
+    progress_bar "$(( $1 - 1 ))" "$2" "$3" error
   else
     progress_bar "$(( $1 - 1 ))" "$2" "$3"
   fi
@@ -1645,9 +1647,14 @@ ${_k8s_env_lines}"
         local rc=0
         _MUSTER_CANCEL_SVC="$svc"
         _perf_start HOOK
+        # The live box replaces the "Deploying" bar when the hook ends; the
+        # result bar below takes its place (no stale "0/1 Deploying" line)
+        _SIB_ERASE_ABOVE=1
+        _SIB_ERASED=false
         if remote_is_enabled "$svc"; then
           # ── Remote deploy via SSH ──
           info "Deploying ${name} remotely ($(remote_desc "$svc"))"
+          _SIB_ERASE_ABOVE=2
           local _all_env="${_cred_env_lines}"
           [[ -n "$_k8s_env_lines" ]] && _all_env="${_all_env}
 ${_k8s_env_lines}"
@@ -1677,7 +1684,7 @@ ${_k8s_env_lines}"
         _perf_stop HOOK
         _PERF_EXIT="$rc"
         _perf_scan_log "$log_file"
-        unset _SIB_REDRAW_FN
+        unset _SIB_REDRAW_FN _SIB_ERASE_ABOVE
         _deploy_check_cancel
         _MUSTER_CANCEL_SVC=""
 
@@ -1842,6 +1849,7 @@ ${_k8s_env_lines}"
 
           break
         else
+          _deploy_progress "$current" "$total" "${name} failed" error
           if (( rc == 124 )); then
             err "${name} deploy timed out after ${_hook_timeout}s"
           else

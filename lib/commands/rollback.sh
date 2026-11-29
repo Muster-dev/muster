@@ -181,7 +181,6 @@ _rollback_main() {
   name=$(config_get ".services.${target}.name")
 
   echo ""
-  warn "Rolling back ${name}..."
 
   local log_dir="${project_dir}/.muster/logs"
   mkdir -p "$log_dir"
