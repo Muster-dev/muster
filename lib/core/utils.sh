@@ -682,7 +682,7 @@ _load_env_file() {
 # A KUBECONFIG starting with ~/ is expanded by the remote shell ($HOME there).
 # Usage: _env_export_line KEY VALUE
 _env_export_line() {
-  if [[ "$1" == "KUBECONFIG" && "$2" == "~/"* ]]; then
+  if [[ "$1" == "KUBECONFIG" && "$2" == \~/* ]]; then
     printf 'export %s="$HOME"/%q\n' "$1" "${2:2}"
   else
     printf 'export %s=%q\n' "$1" "$2"

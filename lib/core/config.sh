@@ -488,7 +488,7 @@ _k8s_expand_kubeconfig() {
     part="${rest%%:*}"
     case "$part" in
       "~") part="$HOME" ;;
-      "~/"*) part="${HOME}/${part:2}" ;;
+      \~/*) part="${HOME}/${part:2}" ;;
     esac
     out="${out}${out:+:}${part}"
     [[ "$rest" == *:* ]] || break

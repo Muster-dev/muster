@@ -71,18 +71,18 @@ _hooks_api_load() {
                 then (.value.sha256 // "" | tostring), (.value.generated_at // "" | tostring)
                 else "", "" end)] | join("\u001f")' "$manifest" 2>/dev/null)
   fi
-  local f files=()
+  local f _hl_files=()
   for f in "$@"; do
-    [[ -f "$f" ]] && files[${#files[@]}]="$f"
+    [[ -f "$f" ]] && _hl_files[${#_hl_files[@]}]="$f"
   done
-  (( ${#files[@]} > 0 )) || return 0
+  (( ${#_hl_files[@]} > 0 )) || return 0
   local sha
   while IFS= read -r sha; do
     # "<sha>  <path>"; shasum escapes odd names with a leading "\" (those
     # miss the lookup and fall back to hashing that file on its own)
     _HOOKS_API_SUM_PATHS[${#_HOOKS_API_SUM_PATHS[@]}]="${sha#*  }"
     _HOOKS_API_SUM_SHAS[${#_HOOKS_API_SUM_SHAS[@]}]="${sha%%  *}"
-  done < <(shasum -a 256 "${files[@]}" 2>/dev/null)
+  done < <(shasum -a 256 "${_hl_files[@]}" 2>/dev/null)
 }
 
 # Manifest value for a key into _HOOKS_API_SHA (sha256) and _HOOKS_API_AT

@@ -197,6 +197,7 @@ menu_select_desc() {
         (( selected < count - 1 )) && selected=$((selected + 1))
         ;;
       $'\x1b'|'q'|'Q')
+        # shellcheck disable=SC2034  # read by callers (dashboard q = quit)
         [[ "$REPLY" == [qQ] ]] && MENU_KEY="q"
         _msd_clear
         tput cnorm
@@ -358,6 +359,7 @@ menu_select() {
         (( selected < count - 1 )) && selected=$((selected + 1))
         ;;
       $'\x1b'|'q'|'Q')
+        # shellcheck disable=SC2034  # read by callers (dashboard q = quit)
         [[ "$REPLY" == [qQ] ]] && MENU_KEY="q"
         _menu_clear
         tput cnorm
