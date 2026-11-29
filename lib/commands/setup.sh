@@ -618,12 +618,34 @@ _setup_build_summary_lines() {
   return 0
 }
 
+# Health display for a service as written in muster.json ("http :3000/hz",
+# "tcp :6379", "command", "disabled"); empty when the file or service is
+# missing. Usage: _setup_health_from_config muster.json key
+_setup_health_from_config() {
+  local cfg="$1" key="$2"
+  [[ -f "$cfg" ]] && has_cmd jq || return 0
+  jq -r --arg k "$key" '
+    .services[$k] // empty | (.health // {}) as $h
+    | if ($h.enabled == false) or ($h.type == null) then "disabled"
+      elif $h.type == "http" then "http :\($h.port // "")\($h.endpoint // "")"
+      elif $h.type == "tcp" then "tcp :\($h.port // "")"
+      else ($h.type | tostring) end' "$cfg" 2>/dev/null
+}
+
 # Print actionable setup completion summary (uses only colors.sh vars, safe for non-TTY)
 # Expects _SETUP_DONE_KEYS[], _SETUP_DONE_HEALTH[] populated in deploy order.
+# Health is read back from the written muster.json when it has the service,
+# so `--update` shows the merged config (your health checks), not the scan.
 _SETUP_DONE_KEYS=()
 _SETUP_DONE_HEALTH=()
 _setup_print_complete_summary() {
   local project_name="$1" stack_display="$2" config_path="$3"
+  local config_file="${4:-$3}" _ci=0 _ch
+  while (( _ci < ${#_SETUP_DONE_KEYS[@]} )); do
+    _ch=$(_setup_health_from_config "$config_file" "${_SETUP_DONE_KEYS[$_ci]}")
+    [[ -n "$_ch" ]] && _SETUP_DONE_HEALTH[$_ci]="$_ch"
+    _ci=$(( _ci + 1 ))
+  done
 
   echo ""
   printf '  %bProject:%b  %s\n' "${BOLD}" "${RESET}" "$project_name"
@@ -2153,7 +2175,7 @@ cmd_setup() {
     if [[ "$_SETUP_TXN_MODE" == "update" ]]; then ok "Setup updated"; else ok "Setup complete"; fi
     _setup_print_notices
     _setup_check_build_context "$config_path"
-    _setup_print_complete_summary "$project_name" "$stack_display" "muster.json"
+    _setup_print_complete_summary "$project_name" "$stack_display" "muster.json" "$config_path"
     echo ""
 
     # ── Offer to add project to a fleet group ──
@@ -2529,6 +2551,6 @@ _setup_manual_flow() {
   if [[ "$_SETUP_TXN_MODE" == "update" ]]; then ok "Setup updated"; else ok "Setup complete"; fi
   _setup_print_notices
   _setup_check_build_context "$config_path"
-  _setup_print_complete_summary "$project_name" "$stack_display" "muster.json"
+  _setup_print_complete_summary "$project_name" "$stack_display" "muster.json" "$config_path"
   echo ""
 }

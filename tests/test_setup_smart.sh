@@ -56,6 +56,8 @@ _test_file_exists "generated-hook checksums recorded" "$P/.muster/.template_hash
 # The user customizes things
 echo 'echo "my custom step"' >> "$P/.muster/hooks/api/deploy.sh"
 jq '.services.api.deploy_timeout = 300' "$P/muster.json" > "$P/m.tmp" && mv "$P/m.tmp" "$P/muster.json"
+# A health check the scan can't infer (issue #24: summary showed "disabled")
+jq '.services.api.health = {"type":"http","endpoint":"/hz","port":3999,"timeout":10,"enabled":true}' "$P/muster.json" > "$P/m.tmp" && mv "$P/m.tmp" "$P/muster.json"
 _redis_before=$(cksum < "$P/.muster/hooks/redis/deploy.sh")
 
 # ...and adds a service
@@ -75,6 +77,8 @@ _test_contains "tells the user which hooks were kept" "Kept your edited hooks: a
 _test_file_exists "new service gets hooks" "$P/.muster/hooks/worker/deploy.sh"
 _test_eq "new service added to muster.json" "true" "$(jq '.services | has("worker")' "$P/muster.json")"
 _test_eq "custom muster.json value preserved" "300" "$(jq -r '.services.api.deploy_timeout' "$P/muster.json")"
+_test_eq "custom health check preserved" "3999" "$(jq -r '.services.api.health.port' "$P/muster.json")"
+_test_contains "summary shows the merged health, not the scan" "http :3999/hz" "$OUT"
 _test_contains "new service in deploy_order" "worker" "$(jq -r '.deploy_order | join(",")' "$P/muster.json")"
 _test_contains "reports the new service" "Added new service: worker" "$OUT"
 _test_eq "unedited hooks are refreshed in place" "$_redis_before" "$(cksum < "$P/.muster/hooks/redis/deploy.sh")"
