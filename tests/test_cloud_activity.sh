@@ -254,7 +254,7 @@ export MUSTER_ACTIVITY_SYNC=1
 # ── Source detection ──
 echo "  Source"
 reset_log
-GITHUB_ACTIONS=true GITHUB_REPOSITORY=acme/app GITHUB_RUN_ID=42 GITHUB_SERVER_URL=https://github.com GITHUB_REF_NAME=release \
+GITHUB_HEAD_REF= GITHUB_ACTIONS=true GITHUB_REPOSITORY=acme/app GITHUB_RUN_ID=42 GITHUB_SERVER_URL=https://github.com GITHUB_REF_NAME=release \
   "$M" restart api </dev/null >/dev/null 2>&1
 body=$(last_body)
 _test_eq "source ci" "ci" "$(printf '%s' "$body" | jq -r '.source')"
