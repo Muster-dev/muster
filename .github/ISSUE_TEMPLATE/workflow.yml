@@ -1,0 +1,35 @@
+name: Request a workflow or integration
+description: Describe how you deploy and where muster could help.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use made-up values in examples. Leave out server addresses, account names and credentials.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Include the stack and where the command runs.
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: How do you do it today?
+      description: A short shell command, hook or folder layout helps us understand the gap.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed
+    attributes:
+      label: What would a successful run look like?
+      description: Show an example command and the result you would want.
+    validations:
+      required: true
+  - type: checkboxes
+    id: participation
+    attributes:
+      label: Would you like to help?
+      options:
+        - label: I can share a minimal example or test a proposed change.
+        - label: I’m interested in working on a patch.

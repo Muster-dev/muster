@@ -20,7 +20,7 @@ _Y='\033[38;5;221m'    # yellow
 _GR='\033[38;5;243m'   # gray
 _W='\033[38;5;255m'    # white
 # Disable colors if not a terminal
-if [[ ! -t 1 ]]; then
+if [[ ! -t 1 || -n "${NO_COLOR:-}" ]]; then
   _B="" _D="" _R="" _M="" _MB="" _G="" _RD="" _Y="" _GR="" _W=""
 fi
 
@@ -622,17 +622,31 @@ _hr
 # ═══════════════════════════════════════════════
 if [[ "$_fresh_install" = true && "$_interactive" = true ]]; then
   _step "4/4" "First project setup"
-  printf '  Run %b%bmuster setup%b now? [Y/n] ' "$_B" "$_M" "$_R"
-  read -r _setup_answer </dev/tty
+  if [[ -f "$INSTALL_DIR/repo/lib/commands/demo.sh" ]]; then
+    printf '  %bD%b  Try a local demo in a temporary folder\n' "$_M" "$_R"
+    printf '  %bY%b  Set up this project     %bN%b  Finish for now\n' "$_M" "$_R" "$_M" "$_R"
+    printf '  Choose [d/Y/n]: '
+  else
+    printf '  Run %b%bmuster setup%b now? [Y/n] ' "$_B" "$_M" "$_R"
+  fi
+  read -r _setup_answer </dev/tty || _setup_answer=n
   case "${_setup_answer:-Y}" in
+    [Dd])
+      if [[ -f "$INSTALL_DIR/repo/lib/commands/demo.sh" ]]; then
+        "$BIN_DIR/muster" demo </dev/tty
+      fi
+      ;;
     [Yy]|"")
       echo ""
       export PATH="${BIN_DIR}:${PATH}"
       "${BIN_DIR}/muster" setup </dev/tty
       ;;
     *)
-      printf '  No problem! Run %b%bmuster setup%b when you'\''re ready.\n' "$_B" "$_M" "$_R"
+      echo "  Preview a project later with muster setup --scan --dry-run."
       ;;
   esac
 fi
 echo ""
+if [[ "$_interactive" = true ]]; then
+  printf '  %bDocs%b  https://docs.getmuster.dev    %bContribute%b  https://getmuster.dev/contribute\n' "$_M" "$_R" "$_M" "$_R"
+fi

@@ -6,7 +6,7 @@ source "$MUSTER_ROOT/lib/core/engine.sh"
 cmd_doctor() {
   local fix=false _fix_yes=false
   local _json_mode=false
-  while [[ "${1:-}" == --* ]]; do
+  while [[ "${1:-}" == -* ]]; do
     case "$1" in
       --help|-h)
         echo "Usage: muster doctor [flags]"
@@ -206,15 +206,18 @@ cmd_doctor() {
 
     if [[ "$_json_mode" == "false" && "$MUSTER_MINIMAL" != "true" ]]; then
       start_spinner "$_spinner_msg"
-      # Run checks with master timeout (prevents any single category from hanging)
-      local _cat_output="" _cat_tmp="/tmp/.muster_cat_$$"
-      rm -f "$_cat_tmp"
-      ( "$_cat_fn" > "$_cat_tmp" 2>&1 ) &
-      local _cat_pid=$!
-      ( sleep 30 && kill "$_cat_pid" 2>/dev/null ) &
-      local _cat_kill_pid=$!
-      wait "$_cat_pid" 2>/dev/null || true
-      kill "$_cat_kill_pid" 2>/dev/null; wait "$_cat_kill_pid" 2>/dev/null || true
+      # Keep the watchdog's file descriptors out of the caller's pipe.
+      # Otherwise a cancelled 30s timer can keep command substitution waiting.
+      local _cat_output="" _cat_tmp _cat_rc=0
+      if ! _cat_tmp=$(mktemp); then
+        stop_spinner
+        _doc_fail "Could not create a temporary file for $_cat_name"
+        return 1
+      fi
+      _run_with_timeout 30 "$_cat_fn" > "$_cat_tmp" 2>&1 || _cat_rc=$?
+      if (( _cat_rc == 124 )); then
+        _doc_fail "$_cat_name timed out after 30 seconds" >> "$_cat_tmp"
+      fi
       _cat_output=$(cat "$_cat_tmp" 2>/dev/null)
       rm -f "$_cat_tmp"
       stop_spinner

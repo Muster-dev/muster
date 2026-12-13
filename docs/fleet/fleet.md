@@ -1,6 +1,6 @@
 # Fleet — Multi-Machine Deployment
 
-> For a quick overview, see [FLEET.md](../FLEET.md) in the project root.
+> For a quick overview, see [FLEET.md](../../FLEET.md) in the project root.
 
 Deploy your project to multiple machines. Fleet supports two transports and two deploy modes:
 
@@ -13,6 +13,9 @@ Deploy your project to multiple machines. Fleet supports two transports and two 
 - **`push` mode** — No muster needed on remote. Pipes your hook scripts over SSH (or cloud tunnel).
 
 ## Quick Start
+
+For a server paired with Fleet Cloud, see [Connect your first server](cloud-transport.md#connect-your-first-server).
+The commands below illustrate the SSH setup.
 
 ```bash
 # 1. Initialize fleet config

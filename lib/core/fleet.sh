@@ -368,8 +368,12 @@ fleet_add_machine() {
       mode: $mode, hook_mode: $hook_mode} +
       (if $project_dir != "" then {remote_path: $project_dir} else {} end)')
 
-  fleet_cfg_project_create "$_fleet" "default" "$name" "$_json"
-  ok "Added machine '${name}' (${user}@${host}:${port})"
+  fleet_cfg_project_create "$_fleet" "default" "$name" "$_json" || return 1
+  if [[ "$transport" == cloud ]]; then
+    ok "Added server '${name}' (Fleet Cloud · ${host})"
+  else
+    ok "Added machine '${name}' (${user}@${host}:${port})"
+  fi
 }
 
 fleet_remove_machine() {

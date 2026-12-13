@@ -1,0 +1,40 @@
+name: Bug report
+description: Show a command or screen that did not work as expected.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues first. This report is public. Remove private project names, server addresses, credentials, pairing codes and personal paths. Contact the maintainer privately for sensitive security reports.
+  - type: input
+    id: version
+    attributes:
+      label: Muster version
+      description: Run `muster --version`. Include the TUI version if relevant.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment and stack
+      placeholder: macOS, Bash 3.2, Docker Compose, SSH
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal project layout and the exact commands or keystrokes.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened and what did you expect?
+      description: A short, sanitized output excerpt is helpful.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Workaround or other information
+      description: For display problems, include your terminal, window size and color mode.

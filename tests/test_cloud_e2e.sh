@@ -205,7 +205,9 @@ echo ""
 echo "  fleet"
 out=$(cli fleet init)
 show "fleet init" "$out"
-out=$(cli fleet add edge-1 muster@edge-1 --transport cloud --mode muster --path "$EDGE")
+# Use the project selected at join time. The explicit alias form is exercised
+# below by edge-push, and also in test_cloud_transport.sh.
+out=$(cli fleet add edge-1 --transport cloud)
 show "fleet add" "$out"
 _test_contains "fleet add pings the cloud agent" "Cloud agent edge-1 is connected" "$out"
 _test_not_contains "fleet add skips SSH auto-pairing" "pair" "$out"

@@ -1,0 +1,14 @@
+{
+  "project": "local-deploy",
+  "version": "1",
+  "cloud": { "activity": false },
+  "services": {
+    "web": {
+      "name": "web",
+      "health": { "type": "command", "enabled": true, "timeout": 5 },
+      "credentials": { "mode": "off" }
+    }
+  },
+  "deploy_order": ["web"],
+  "skills": []
+}

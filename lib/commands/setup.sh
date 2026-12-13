@@ -325,7 +325,7 @@ _setup_control_cloud() {
   if ! command -v muster-tunnel >/dev/null 2>&1 && [[ ! -x "$HOME/.muster/bin/muster-tunnel" ]]; then
     echo ""
     printf '%b\n' "  ${YELLOW}!${RESET} ${DIM}muster-tunnel not installed. Install it to deploy via cloud:${RESET}"
-    printf '%b\n' "    ${WHITE}curl -fsSL https://getmuster.dev/cloud | bash${RESET}"
+    printf '%b\n' "    ${WHITE}muster addon add fleet-cloud${RESET}"
   fi
 
   return 0
@@ -389,13 +389,13 @@ _setup_deploy_target_intro() {
         else
           printf '%b\n' "  ${RED}✗${RESET} curl or wget required to install muster-agent"
           printf '%b\n' "  ${DIM}Install manually:${RESET}"
-          printf '%b\n' "    ${WHITE}curl -fsSL https://getmuster.dev/cloud | bash -s -- --agent${RESET}"
+          printf '%b\n' "    ${WHITE}muster cloud connect${RESET}"
         fi
         echo ""
       else
         echo ""
         printf '%b\n' "  ${DIM}Install later with:${RESET}"
-        printf '%b\n' "    ${WHITE}curl -fsSL https://getmuster.dev/cloud | bash -s -- --agent${RESET}"
+        printf '%b\n' "    ${WHITE}muster cloud connect${RESET}"
       fi
     else
       # Agent installed — run the join flow
@@ -683,6 +683,7 @@ _setup_print_complete_summary() {
   done
 
   next_hints \
+    "muster hooks" "Inspect the generated hooks" \
     "muster deploy --dry-run" "Preview the deploy plan" \
     "muster deploy" "Deploy all services" \
     "muster" "Open the dashboard (health, history, next step)" \
