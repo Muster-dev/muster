@@ -147,4 +147,27 @@ else
   echo "  (skipped muster-agent parent check: no C compiler)"
 fi
 
+echo ""
+echo "  Adding a paired server"
+(
+  cd "$TMP" || exit 1
+  export MUSTER_CLOUD_TOKEN="fixture" MUSTER_CLOUD_RELAY="ws://127.0.0.1:1"
+  M="$MUSTER_ROOT/bin/muster"
+  : > "$STUB_LOG"
+  "$M" fleet add paired-1 --transport cloud > "$TMP/add"
+  "$M" fleet add alias-name deploy@paired-1 --transport cloud --mode muster --path /app >> "$TMP/add"
+  "$M" fleet add paired-1 --transport cloud > "$TMP/duplicate" || touch "$TMP/duplicate-failed"
+  "$M" fleet add no-address > "$TMP/no-address" || touch "$TMP/ssh-failed"
+  "$M" fleet add incomplete --transport > "$TMP/missing" || touch "$TMP/flag-failed"
+)
+fleet_dir="$HOME/.muster/fleets/default/default"
+_test_contains "paired name is passed to the relay" "--agent paired-1" "$(stub_args)"
+_test "short form uses the agent's own project" jq -e '.mode == "muster" and .machine.transport == "cloud" and .machine.host == "paired-1" and .remote_path == null' "$fleet_dir/paired-1/project.json"
+_test "explicit alias and path still work" jq -e '.machine.user == "deploy" and .machine.host == "paired-1" and .remote_path == "/app"' "$fleet_dir/alias-name/project.json"
+_test_file_exists "duplicate is an error" "$TMP/duplicate-failed"
+_test_not_contains "failed write has no false success" "Added server" "$(cat "$TMP/duplicate")"
+_test_file_exists "SSH still needs a target" "$TMP/ssh-failed"
+_test_file_exists "missing flag value fails" "$TMP/flag-failed"
+_test_contains "descriptive flag error" "--transport needs a value" "$(cat "$TMP/missing")"
+
 _test_summary

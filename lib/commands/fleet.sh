@@ -159,6 +159,7 @@ _fleet_cmd_help() {
   echo "Setup:"
   echo "  init                          Create the fleet config (~/.muster/fleets/)"
   echo "  add <name> user@host [opts]   Add a server to the fleet"
+  echo "  add <name> --transport cloud  Use an agent paired under the same name"
   echo "  remove <name>                 Remove a server (+ stored token)"
   echo "  pair <name> --token <token>   Manually pair a muster-mode server"
   echo "  group <name> <s1> [s2...]     Create or update a server group"
@@ -880,9 +881,17 @@ _fleet_cmd_init() {
 # ── add ──
 
 _fleet_cmd_add() {
-  local name="" userhost="" mode="push" port="22" path="" key="" transport="ssh" hook_mode="manual"
+  local name="" userhost="" mode="" port="22" path="" key="" transport="ssh" hook_mode="manual"
 
   while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --mode|-m|--port|-p|--path|--key|--transport|-t)
+        if [[ -z "${2:-}" || "$2" == -* ]]; then
+          err "$1 needs a value"
+          try_hint "muster fleet add --help"
+          return 1
+        fi ;;
+    esac
     case "$1" in
       --mode|-m) mode="$2"; shift 2 ;;
       --port|-p) port="$2"; shift 2 ;;
@@ -893,9 +902,14 @@ _fleet_cmd_add() {
       --manual) hook_mode="manual"; shift ;;
       --help|-h)
         echo "Usage: muster fleet add <name> user@host [options]"
+        echo "       muster fleet add <name> --transport cloud [--path <dir>]"
+        echo ""
+        echo "With just a name and --transport cloud, use the paired agent's"
+        echo "project and muster installation. To use a different local name,"
+        echo "give user@agent-name and --mode muster."
         echo ""
         echo "Options:"
-        echo "  --mode, -m <muster|push>    Deploy mode (default: push)"
+        echo "  --mode, -m <muster|push>    Default: push, or muster for cloud by name"
         echo "  --transport, -t <ssh|cloud>  Transport layer (default: ssh)"
         echo "  --port, -p <N>              SSH port (default: 22)"
         echo "  --path <dir>                Project directory on remote"
@@ -934,6 +948,19 @@ _fleet_cmd_add() {
     esac
   done
 
+  # A paired cloud agent already knows its project and runs as its own
+  # service user. Preserve the original defaults for the explicit form.
+  if [[ -n "$name" && -z "$userhost" && "$transport" == "cloud" ]]; then
+    if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]; then
+      err "Use a short fleet name starting with a letter or number."
+      try_hint "muster fleet add web muster@agent.name --transport cloud --mode muster"
+      return 1
+    fi
+    userhost="muster@${name}"
+    : "${mode:=muster}"
+  fi
+  : "${mode:=push}"
+
   if [[ -z "$name" || -z "$userhost" ]]; then
     err "Usage: muster fleet add <name> user@host [--mode muster|push] [--transport ssh|cloud]"
     return 1
@@ -967,7 +994,7 @@ _fleet_cmd_add() {
     if ! _fleet_cloud_available; then
       echo ""
       warn "muster-tunnel not installed"
-      printf '%b\n' "  ${DIM}Install: curl -sSL https://getmuster.dev/cloud | bash${RESET}"
+      printf '%b\n' "  ${DIM}Install: muster addon add fleet-cloud${RESET}"
     fi
 
     # Relay + token come from remotes.json .cloud or `muster cloud login`
@@ -990,7 +1017,7 @@ _fleet_cmd_add() {
     fi
 
     echo ""
-    info "Cloud machine added. Deploy via: muster fleet deploy ${name}"
+    info "Test the connection: muster fleet test ${name}"
     printf '%b\n' "  ${DIM}Agent name: ${host}. Hooks must be approved on that machine (muster hooks approve).${RESET}"
   else
     # SSH transport: test connectivity

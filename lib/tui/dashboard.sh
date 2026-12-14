@@ -7,84 +7,91 @@ source "$MUSTER_ROOT/lib/core/updater.sh"
 source "$MUSTER_ROOT/lib/core/build_context.sh"
 source "$MUSTER_ROOT/lib/core/just_runner.sh"
 source "$MUSTER_ROOT/lib/core/nextstep.sh"
+source "$MUSTER_ROOT/lib/core/hook_security.sh"
 
-_HEALTH_CACHE_DIR="${HOME}/.muster/health_cache"
+# Each project gets its own cache. Two unrelated projects often both have
+# services called "api" and "web". Never show the other project's result.
+_dashboard_cache_dir() {
+  local root id
+  root=$(cd -- "$1" && pwd -P) || return 1
+  id=$(printf '%s' "$root" | cksum | awk '{print $1 "-" $2}') || return 1
+  [[ -n "$id" ]] || return 1
+  printf '%s/.muster/health_cache/%s' "$HOME" "$id"
+}
 
-# ── Plain-text status for `muster --minimal` ──
-# Classifies each service the same way `muster status` does: health disabled
-# in config (or no health hook) → disabled; otherwise run the health check
-# now (timeout: default_health_timeout, 10s) → healthy / unhealthy. The
-# result is also written to the health cache, which is shared across
-# projects, so a stale entry from another project can't leak in.
-# Requires load_config. Prints:
-#   muster: <project>
-#     <Name>: healthy|unhealthy|disabled
-#   muster: N services (H healthy, U unhealthy, D disabled)
-_dashboard_minimal_status() {
-  local project_dir
-  project_dir="$(dirname "$CONFIG_FILE")"
-  echo "muster: $(config_get '.project')"
+# Both the full-screen and minimal views check the actual script/recipe and
+# use the hook runner's project directory and timeout. Keep remote commands
+# on demand: a refresh should never run a remote hook on this computer.
+_dashboard_health_state() (
+  local svc="$1" project_dir="$2" timeout="$3"
+  local hd="$project_dir/.muster/hooks/$svc" hook enabled use_just=false
+  _hook_validate_service_key "$svc" || { echo blocked; return; }
+  enabled=$(config_get ".services.${svc}.health.enabled")
+  if [[ "$enabled" == false ]]; then echo disabled; return; fi
+  if [[ "$(config_get ".services.${svc}.remote.enabled")" == true ]]; then
+    echo remote; return
+  fi
+  hook="$hd/health.sh"
+  if _just_available "$hd"; then
+    _hook_security_check "$hd/justfile" "$project_dir" silent >/dev/null 2>&1 || { echo blocked; return; }
+    if _just_has_recipe "$hd" health; then use_just=true; fi
+  fi
+  if [[ "$use_just" == false ]]; then
+    [[ -x "$hook" ]] || { echo disabled; return; }
+    _hook_security_check "$hook" "$project_dir" silent >/dev/null 2>&1 || { echo blocked; return; }
+  fi
+  local key value
+  while IFS='=' read -r key value; do
+    [[ -n "$key" ]] && export "$key=$value"
+  done < <(k8s_env_for_service "$svc")
+  if [[ "$use_just" == true ]]; then
+    _run_with_timeout "$timeout" just --justfile "$hd/justfile" health &>/dev/null
+  else
+    _run_hook_with_timeout "$timeout" "$hook" &>/dev/null
+  fi && echo healthy || echo unhealthy
+)
 
+_dashboard_timeout() {
   local timeout
   timeout=$(global_config_get "default_health_timeout" 2>/dev/null || true)
-  [[ "$timeout" =~ ^[0-9]+$ ]] || timeout=10
+  [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || timeout=10
+  printf '%s' "$timeout"
+}
 
-  source "$MUSTER_ROOT/lib/core/hook_security.sh"
-  mkdir -p "$_HEALTH_CACHE_DIR"
-  local total=0 healthy=0 unhealthy=0 disabled=0
-  local svc
+# Plain status for --minimal. Never depend on the background dashboard cache.
+_dashboard_minimal_status() {
+  local project_dir timeout svc name state
+  project_dir="$(dirname "$CONFIG_FILE")"
+  timeout=$(_dashboard_timeout)
+  echo "muster: $(config_get '.project')"
+  local total=0 healthy=0 unhealthy=0 disabled=0 blocked=0 remote=0 extra=""
   while IFS= read -r svc; do
     [[ -z "$svc" ]] && continue
-    total=$(( total + 1 ))
-    local name
+    total=$((total + 1))
     name=$(config_get ".services.${svc}.name")
-    [[ -z "$name" || "$name" == "null" ]] && name="$svc"
-    local hook_dir="${project_dir}/.muster/hooks/${svc}"
-    local enabled state
-    enabled=$(config_get ".services.${svc}.health.enabled")
-
-    if [[ "$enabled" == "false" ]]; then
-      state="disabled"
-    elif [[ -f "${hook_dir}/health.sh" ]] && ! _hook_security_check "${hook_dir}/health.sh" "$project_dir" "silent"; then
-      state="blocked"   # same as `muster status`: blocked hooks aren't run
-    elif _just_available "$hook_dir" && _just_has_recipe "$hook_dir" "health"; then
-      if _run_with_timeout "$timeout" just --justfile "${hook_dir}/justfile" health &>/dev/null; then
-        state="healthy"
-      else
-        state="unhealthy"
-      fi
-    elif [[ -x "${hook_dir}/health.sh" ]]; then
-      if _run_hook_with_timeout "$timeout" "${hook_dir}/health.sh" &>/dev/null; then
-        state="healthy"
-      else
-        state="unhealthy"
-      fi
-    else
-      state="disabled"
-    fi
-
+    [[ -z "$name" || "$name" == null ]] && name="$svc"
+    state=$(_dashboard_health_state "$svc" "$project_dir" "$timeout")
     case "$state" in
-      healthy) healthy=$(( healthy + 1 )) ;;
-      unhealthy) unhealthy=$(( unhealthy + 1 )) ;;
-      disabled) disabled=$(( disabled + 1 )) ;;
+      healthy) healthy=$((healthy + 1)) ;;
+      unhealthy) unhealthy=$((unhealthy + 1)) ;;
+      disabled) disabled=$((disabled + 1)) ;;
+      remote) remote=$((remote + 1)); state="remote (run muster status)" ;;
+      *) blocked=$((blocked + 1)); state="unknown (health hook blocked by security check)" ;;
     esac
-    [[ "$state" != "blocked" ]] && printf '%s' "$state" > "${_HEALTH_CACHE_DIR}/${svc}" 2>/dev/null
-    if [[ "$state" == "blocked" ]]; then
-      echo "  ${name}: unknown (health hook blocked by security check)"
-    else
-      echo "  ${name}: ${state}"
-    fi
+    echo "  ${name}: ${state}"
   done < <(config_services)
-
-  echo "muster: ${total} services (${healthy} healthy, ${unhealthy} unhealthy, ${disabled} disabled)"
+  (( blocked > 0 )) && extra=", $blocked blocked"
+  (( remote > 0 )) && extra="$extra, $remote remote"
+  echo "muster: $total services ($healthy healthy, $unhealthy unhealthy, $disabled disabled$extra)"
 }
 
 # ── Shared header bar ──
-# Renders a mustard-background branded header bar
+# Brand on the left, version on the right when there is room.
 # Usage: _dashboard_bar "left text" "right text"
 _dashboard_bar() {
   local left="$1" right="${2:-}"
   local bar_w=$(( TERM_COLS - 2 ))
+  (( bar_w > 100 )) && bar_w=100
   (( bar_w < 20 )) && bar_w=20
   local text="  ${left}"
   local text_len=${#text}
@@ -97,7 +104,7 @@ _dashboard_bar() {
   local pad
   printf -v pad '%*s' "$pad_len" ""
   if [[ -n "$BOLD" ]]; then
-    printf ' \033[48;5;178m\033[38;5;0m\033[1m%s%s%s\033[0m\n' "$text" "$pad" "$right"
+    printf ' %b%b%s%b%s%b%s%b\n' "$BOLD" "$ACCENT_BRIGHT" "$text" "$RESET" "$pad" "$DIM" "$right" "$RESET"
   else
     printf ' %s%s%s\n' "$text" "$pad" "$right"
   fi
@@ -106,11 +113,15 @@ _dashboard_bar() {
 # ── Thin separator ──
 _dashboard_rule() {
   local rule_w=$(( TERM_COLS - 4 ))
-  (( rule_w > 50 )) && rule_w=50
+  (( rule_w > 72 )) && rule_w=72
   (( rule_w < 10 )) && rule_w=10
   local rule
   printf -v rule '%*s' "$rule_w" ""
-  rule="${rule// /─}"
+  if [[ "${MUSTER_ASCII:-}" == 1 ]]; then
+    rule="${rule// /-}"
+  else
+    rule="${rule// /─}"
+  fi
   printf '  %b%s%b\n' "${GRAY}" "$rule" "${RESET}"
 }
 
@@ -124,6 +135,15 @@ _dashboard_pause() {
 _dashboard_print_svc_line() {
   local status_icon="$1" status_color="$2" display_name="$3" status_label="$4" cred_warn="$5" max_w="$6" lock_info="${7:-}"
 
+  local available=$(( max_w - ${#status_label} - ${#lock_info} - ${#cred_warn} - 9 ))
+  if (( available < 5 )); then
+    lock_info=""
+    available=$(( max_w - ${#status_label} - ${#cred_warn} - 7 ))
+  fi
+  (( available < 5 )) && available=5
+  if (( ${#display_name} > available )); then
+    display_name="${display_name:0:$((available - 3))}..."
+  fi
   local left="  ${display_name}"
   local right="${status_label}"
   if [[ -n "$lock_info" ]]; then
@@ -167,16 +187,14 @@ _dashboard_header() {
   # Branded header bar
   local _right="v${MUSTER_VERSION}  ${MUSTER_OS} ${MUSTER_ARCH}  "
   echo ""
-  _dashboard_bar "muster" "$_right"
-
-  # Project name banner
-  printf '\n  %b%b%s%b\n\n' "${BOLD}" "${ACCENT_BRIGHT}" "$project" "${RESET}"
+  _dashboard_bar "muster  /  $project" "$_right"
+  echo ""
 
   local services
   services=$(config_services)
 
   local w=$(( TERM_COLS - 4 ))
-  (( w > 50 )) && w=50
+  (( w > 72 )) && w=72
   (( w < 10 )) && w=10
 
   local project_dir
@@ -186,43 +204,21 @@ _dashboard_header() {
   local _svc_locks=""
   _svc_locks=$(_service_lock_list "$project_dir" 2>/dev/null)
 
-  # Launch health checks in background (write to persistent cache)
-  # Migrate old cache dir
-  if [[ -d "${HOME}/.muster/.health_cache" && ! -d "$_HEALTH_CACHE_DIR" ]]; then
-    mv "${HOME}/.muster/.health_cache" "$_HEALTH_CACHE_DIR"
-  fi
-  mkdir -p "$_HEALTH_CACHE_DIR"
+  # Keep health results isolated from other projects using the same names.
+  local cache timeout svc
+  cache=$(_dashboard_cache_dir "$project_dir") || return 1
+  mkdir -p "$cache" || return 1
+  timeout=$(_dashboard_timeout)
   local _svc_keys=()
-
   while IFS= read -r svc; do
     [[ -z "$svc" ]] && continue
     _svc_keys[${#_svc_keys[@]}]="$svc"
-
-    local hook_dir="${project_dir}/.muster/hooks/${svc}"
-    local health_enabled
-    health_enabled=$(config_get ".services.${svc}.health.enabled")
-
-    if [[ "$health_enabled" == "false" ]]; then
-      printf 'disabled' > "${_HEALTH_CACHE_DIR}/${svc}"
-    elif _just_available "$hook_dir" && _just_has_recipe "$hook_dir" "health"; then
-      (
-        if just --justfile "${hook_dir}/justfile" health &>/dev/null; then
-          printf 'healthy' > "${_HEALTH_CACHE_DIR}/${svc}"
-        else
-          printf 'unhealthy' > "${_HEALTH_CACHE_DIR}/${svc}"
-        fi
-      ) &
-    elif [[ -x "${hook_dir}/health.sh" ]]; then
-      (
-        if "${hook_dir}/health.sh" &>/dev/null; then
-          printf 'healthy' > "${_HEALTH_CACHE_DIR}/${svc}"
-        else
-          printf 'unhealthy' > "${_HEALTH_CACHE_DIR}/${svc}"
-        fi
-      ) &
-    else
-      printf 'disabled' > "${_HEALTH_CACHE_DIR}/${svc}"
-    fi
+    _hook_validate_service_key "$svc" || continue
+    (
+      local state
+      state=$(_dashboard_health_state "$svc" "$project_dir" "$timeout")
+      printf '%s' "${state:-blocked}" > "$cache/service-$svc"
+    ) &
   done <<< "$services"
 
   # Check if a fleet deploy is in progress
@@ -240,7 +236,7 @@ _dashboard_header() {
   fi
 
   # Section header
-  printf '  %b%bServices%b' "${BOLD}" "${WHITE}" "${RESET}"
+  printf '  %bServices%b  %b%d%b' "$BOLD" "$RESET" "$DIM" "${#_svc_keys[@]}" "$RESET"
   if [[ "$_fleet_deploying" == "true" ]]; then
     printf '  %b⟳ deploying via %s%b' "${YELLOW}" "${_fleet_deploy_source:-remote}" "${RESET}"
   fi
@@ -262,12 +258,16 @@ _dashboard_header() {
     if [[ "$_fleet_deploying" == "true" ]]; then
       # Fleet deploy in progress — show deploying status
       status_icon="◆"; status_color="$YELLOW"; status_label="deploying"
-    elif [[ -f "${_HEALTH_CACHE_DIR}/${svc}" ]]; then
+    elif ! _hook_validate_service_key "$svc"; then
+      status_icon="!"; status_color="$YELLOW"; status_label="invalid name"
+    elif [[ -f "$cache/service-$svc" ]]; then
       local _result
-      _result=$(cat "${_HEALTH_CACHE_DIR}/${svc}")
+      _result=$(cat "$cache/service-$svc")
       case "$_result" in
         healthy)   status_icon="●"; status_color="$GREEN";  status_label="healthy" ;;
-        unhealthy) status_icon="●"; status_color="$RED";    status_label="unhealthy" ;;
+        unhealthy) status_icon="${SYM_ERR:-x}"; status_color="$RED";    status_label="unhealthy" ;;
+        blocked)   status_icon="!"; status_color="$YELLOW"; status_label="review hooks" ;;
+        remote)    status_icon="○"; status_color="$GRAY";   status_label="remote · use status" ;;
         disabled)  status_icon="○"; status_color="$GRAY";   status_label="disabled" ;;
         *)         status_icon="○"; status_color="$YELLOW"; status_label="loading" ;;
       esac
@@ -296,6 +296,7 @@ _dashboard_header() {
     # Format service line
     local name
     name=$(config_get ".services.${svc}.name")
+    [[ -z "$name" || "$name" == null ]] && name="$svc"
     local cred_enabled
     cred_enabled=$(config_get ".services.${svc}.credentials.enabled")
 
@@ -327,6 +328,13 @@ _dashboard_header() {
       fi
     fi
 
+    if [[ "${MUSTER_ASCII:-}" == 1 ]]; then
+      case "$status_icon" in
+        ●) status_icon="*" ;;
+        ○) status_icon="-" ;;
+        ◆) status_icon=">" ;;
+      esac
+    fi
     _dashboard_print_svc_line "$status_icon" "$status_color" "$name" "$status_label" "$cred_warn" "$w" "$_lock_indicator"
 
     _idx=$((_idx + 1))
@@ -342,40 +350,32 @@ _dashboard_header() {
   fleet_cfg_has_any 2>/dev/null && _has_fleet=true
 
   if [[ "$_has_fleet" == "true" ]] && has_cmd jq; then
-    printf '  %b%bFleet%b\n' "${BOLD}" "${WHITE}" "${RESET}"
+    printf '  %bFleet%b\n' "$BOLD" "$RESET"
 
+    # Use the same transport selection as muster fleet test.
+    declare -F fleet_check >/dev/null || source "$MUSTER_ROOT/lib/core/fleet.sh"
+    # Local to this project, read by fleet_load_config and its helpers.
+    # shellcheck disable=SC2034
+    local FLEET_CONFIG_FILE=""
+    fleet_load_config >/dev/null 2>&1 || true
     # Collect machines from fleet dirs or legacy
     local _fleet_machines=""
-    if fleet_cfg_has_any 2>/dev/null; then
-      _fleet_machines=$(fleet_machines 2>/dev/null)
-    elif [[ -f "$_fleet_config" ]]; then
-      _fleet_machines=$(jq -r '.machines | keys[]' "$_fleet_config" 2>/dev/null)
-    fi
+    _fleet_machines=$(fleet_machines 2>/dev/null)
 
     if [[ -z "$_fleet_machines" ]]; then
-      printf '  %bNo machines configured%b\n' "${DIM}" "${RESET}"
+      printf '  %bNo servers configured%b\n' "${DIM}" "${RESET}"
     else
-      # Launch background SSH checks
-      local _fleet_cache_dir="${_HEALTH_CACHE_DIR}/fleet"
+      # Launch background connection checks
+      local _fleet_cache_dir="$cache/fleet"
       mkdir -p "$_fleet_cache_dir"
       local _fleet_keys=()
 
       while IFS= read -r _fm; do
-        [[ -z "$_fm" ]] && continue
+        _hook_validate_service_key "$_fm" || continue
         _fleet_keys[${#_fleet_keys[@]}]="$_fm"
 
         (
-          _fleet_load_machine "$_fm" 2>/dev/null || true
-          local _u="$_FM_USER" _h="$_FM_HOST" _p="$_FM_PORT" _id="$_FM_IDENTITY"
-          [[ -z "$_p" || "$_p" == "null" ]] && _p="22"
-          [[ "$_id" == "null" ]] && _id=""
-
-          local _sopts="-o ConnectTimeout=5 -o StrictHostKeyChecking=${MUSTER_SSH_HOSTKEY_CHECK:-accept-new} -o BatchMode=yes"
-          [[ -n "$_id" ]] && _sopts="${_sopts} -i ${_id/#\~/$HOME}"
-          [[ "$_p" != "22" ]] && _sopts="${_sopts} -p ${_p}"
-
-          # shellcheck disable=SC2086
-          if ssh -n $_sopts "${_u}@${_h}" "echo ok" &>/dev/null; then
+          if fleet_check "$_fm" </dev/null >/dev/null 2>&1; then
             printf 'online' > "${_fleet_cache_dir}/${_fm}"
           else
             printf 'offline' > "${_fleet_cache_dir}/${_fm}"
@@ -389,6 +389,7 @@ _dashboard_header() {
         local _fm="${_fleet_keys[$_fi]}"
         _fleet_load_machine "$_fm" 2>/dev/null || true
         local _fm_host="${_FM_USER}@${_FM_HOST}"
+        [[ "$_FM_TRANSPORT" == cloud ]] && _fm_host="Fleet Cloud"
         local _fm_mode="${_FM_MODE}"
 
         local _fm_status_icon="○" _fm_status_color="$YELLOW" _fm_status_label="checking"
@@ -465,7 +466,7 @@ _dashboard_home() {
     local actions=()
 
     local w=$(( TERM_COLS - 4 ))
-    (( w > 50 )) && w=50
+    (( w > 72 )) && w=72
     (( w < 10 )) && w=10
 
     # Load groups and collect grouped project paths
@@ -581,15 +582,11 @@ _dashboard_home() {
 
       _dashboard_rule
     elif (( _gcount == 0 )); then
-      echo ""
-      printf '  %b%bWelcome to muster%b\n' "${BOLD}" "${ACCENT_BRIGHT}" "${RESET}"
-      echo ""
-      printf '  %bNo projects set up yet.%b\n' "${DIM}" "${RESET}"
-      printf '  %bcd into a project directory and run:%b\n' "${DIM}" "${RESET}"
-      echo ""
-      printf '  %b%bmuster setup%b\n' "${BOLD}" "${WHITE}" "${RESET}"
-      echo ""
-      printf '  %bto configure your first deploy.%b\n' "${DIM}" "${RESET}"
+      printf '  %bStart here%b\n' "$BOLD" "$RESET"
+      printf '  Try the sample or preview this folder before setup.\n'
+      printf '  %bDocs  docs.getmuster.dev    Help  muster contribute%b\n' "$DIM" "$RESET"
+      actions[${#actions[@]}]="Try a sample deploy"
+      actions[${#actions[@]}]="Preview this folder"
     fi
 
     echo ""
@@ -620,6 +617,15 @@ _dashboard_home() {
       Current:\ *)
         cmd_dashboard
         return 0
+        ;;
+      "Try a sample deploy")
+        source "$MUSTER_ROOT/lib/commands/demo.sh"
+        cmd_demo
+        _dashboard_pause
+        ;;
+      "Preview this folder")
+        ( source "$MUSTER_ROOT/lib/commands/setup.sh"; cmd_setup --scan --dry-run )
+        _dashboard_pause
         ;;
       "Setup new project")
         source "$MUSTER_ROOT/lib/commands/setup.sh"
@@ -1202,13 +1208,17 @@ cmd_dashboard() {
     [[ "$MENU_RESULT" != "__timeout__" ]] && _ns_at=0
 
     if [[ "$MENU_RESULT" == "More…" ]]; then
-      menu_select "More" "History" "Cleanup" "Integrations" "Skill Marketplace" "Home" "Back"
+      menu_select "More" "Preview deploy" "History" "Cleanup" "Integrations" "Skill Marketplace" "Home" "Back"
       [[ "$MENU_RESULT" == "Back" || "$MENU_RESULT" == "__back__" ]] && continue
     fi
 
     case "$MENU_RESULT" in
       "__timeout__")
         continue
+        ;;
+      "Preview deploy")
+        ( source "$MUSTER_ROOT/lib/commands/deploy.sh"; cmd_deploy --dry-run )
+        _dashboard_pause
         ;;
       "Explain last failure")
         source "$MUSTER_ROOT/lib/commands/explain.sh"

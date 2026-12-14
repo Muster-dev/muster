@@ -129,4 +129,34 @@ else
   echo "  (python3 not available — skipping TTY tests)"
 fi
 
+
+echo "  TUI — site preview, health and narrow widths"
+(
+  export HOME="$TMPDIR/view-home" MUSTER_ROOT MUSTER_MINIMAL=true
+  mkdir -p "$HOME" "$TMPDIR/left/.muster/hooks/api" "$TMPDIR/right"
+  source "$MUSTER_ROOT/lib/core/config.sh"
+  source "$MUSTER_ROOT/lib/tui/dashboard.sh"
+  a=$(_dashboard_cache_dir "$TMPDIR/left")
+  b=$(_dashboard_cache_dir "$TMPDIR/right")
+  [[ "$a" != "$b" ]] && echo scoped
+  cd "$TMPDIR/left"
+  CONFIG_FILE="$PWD/muster.json"
+  cat >"$CONFIG_FILE" <<'JSON'
+{"project":"bookshop","services":{"api":{"name":"api","deploy_timeout":43,"health":{"type":"command"}}},"deploy_order":["api"]}
+JSON
+  printf '#!/bin/bash\n[[ "$MUSTER_PROJECT_DIR" == "$PWD" && "$MUSTER_DEPLOY_TIMEOUT" == 43 ]]\n' > .muster/hooks/api/health.sh
+  chmod +x .muster/hooks/api/health.sh
+  _hook_manifest_generate "$PWD" > /dev/null
+  _dashboard_health_state api "$PWD" 2
+  echo 'touch should-not-run' >> .muster/hooks/api/health.sh
+  _dashboard_health_state api "$PWD" 2
+  test ! -e should-not-run
+) >"$TMPDIR/dashboard-states"
+_test_eq "scoped cache + hook runner + changed hook" $'scoped\nhealthy\nblocked' "$(cat "$TMPDIR/dashboard-states")"
+_row=$(_dashboard_print_svc_line "*" "" "a-very-long-service-name-that-cannot-fit" "healthy" "" 30)
+_test "service line fits a narrow screen" test "${#_row}" -le 30
+_test_contains "health survives truncation" "healthy" "$_row"
+_test_contains "status -h shows help" "Usage: muster status" "$(HOME="$TMPDIR/help-home" "$MUSTER_ROOT/bin/muster" status -h)"
+_test_contains "doctor -h shows help" "Usage: muster doctor" "$(HOME="$TMPDIR/help-home" "$MUSTER_ROOT/bin/muster" doctor -h)"
+
 _test_summary

@@ -1,0 +1,4 @@
+/releases/
+/.muster/logs/
+/.muster/pids/
+/.muster/.*

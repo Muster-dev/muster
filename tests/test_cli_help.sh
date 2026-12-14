@@ -35,7 +35,7 @@ done
 missing=""
 for c in $_cmds; do
   _is_alias "$c" && continue
-  printf '%s\n' "$top" | grep -qE "^  ${c} " || missing="${missing} ${c}"
+  grep -qE "^  ${c} " <<<"$top" || missing="${missing} ${c}"
 done
 _test_eq "every routed command is listed in muster --help" "" "${missing# }"
 long=$(printf '%s\n' "$top" | awk 'length($0) > 80' | head -3)
@@ -53,7 +53,7 @@ bad="" wide=""
 for c in $_cmds; do
   [[ "$c" == "help" ]] && continue
   out=$("$M" "$c" --help </dev/null 2>&1); rc=$?
-  if [[ $rc -ne 0 ]] || ! printf '%s' "$out" | grep -qi "usage"; then
+  if [[ $rc -ne 0 ]] || ! grep -qi "usage" <<<"$out"; then
     bad="${bad} ${c}(rc=${rc})"
   fi
   printf '%s\n' "$out" | awk 'length($0) > 80 {f=1} END {exit !f}' && wide="${wide} ${c}"

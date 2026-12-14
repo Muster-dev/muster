@@ -24,102 +24,55 @@ Your machine                    Relay                    Remote machine
 
 The agent connects **outbound** to the relay, so the remote machine needs no open inbound ports.
 
-## Encryption
+## Connect your first server
 
-All commands are end-to-end encrypted using X25519 key exchange + NaCl box (XSalsa20-Poly1305). The relay cannot read command payloads -- it only routes encrypted messages between tunnel and agent.
+Install the [CLI](../../README.md#install) on both computers. On your laptop,
+choose the optional Fleet Cloud tools during installation. If you skipped
+them, run `muster addon add fleet-cloud`. The tunnel must be on your PATH.
 
-## Requirements
-
-| Component | Required On |
-|-----------|-------------|
-| `muster-tunnel` | Your machine (installed to `~/.muster/bin/` or PATH) |
-| `muster-agent` | Each remote machine |
-| `muster` CLI | Each remote machine (for muster-mode deploys) |
-| Relay server | A running `muster-cloud` relay (self-hosted or managed) |
-
-## Install
+On the laptop, sign in and approve the matching device code in your browser.
 
 ```bash
-# Install muster-tunnel on your laptop
-curl -fsSL https://raw.githubusercontent.com/Muster-dev/muster-fleet-cloud/main/install.sh \
-  | bash -s -- --tunnel
-
-# Install muster-agent on each remote
-curl -fsSL https://raw.githubusercontent.com/Muster-dev/muster-fleet-cloud/main/install.sh \
-  | bash -s -- --agent
+muster cloud login
+muster cloud status
 ```
 
-## Setup
-
-### On the remote machine
-
-Register the agent with your relay and start the daemon:
+On the server, open the app folder. Set up the project first if it has no
+`muster.json`. Read the hooks and their referenced scripts, and approve
+only the files you trust. Then pair the server.
 
 ```bash
-# Register agent
-muster-agent join \
-  --relay wss://relay.example.com \
-  --token mst_agent_<join-token> \
-  --org myorg \
-  --name prod-east \
-  --project /opt/myapp
-
-# Start the agent daemon (or install as systemd service)
-muster-agent run
+cd /opt/myapp
+muster cloud connect --name prod-east
 ```
 
-### On your laptop
-
-Configure global cloud settings and add a cloud machine to your fleet:
+Match the server name and pairing code in your browser with the ones in
+your terminal. Follow the prompts to start the agent. On your laptop, add
+the **same name** and test the connection.
 
 ```bash
-# Set cloud connection details
-muster settings --global cloud.relay '"wss://relay.example.com"'
-muster settings --global cloud.org_id '"myorg"'
-muster settings --global cloud.token '"mst_cli_<your-token>"'
-
-# Add a cloud-transport machine
-muster fleet add prod-east deploy@prod-east \
-  --transport cloud --path /opt/myapp
+muster fleet add prod-east --transport cloud
+muster fleet test prod-east
+muster fleet status prod-east
 ```
 
-## Cloud Settings
+The short form uses the paired agent’s project. For a different local name,
+an explicit path or an older CLI, use this form instead.
 
-Cloud config is stored in `~/.muster/settings.json` under the `cloud` key:
-
-```json
-{
-  "cloud": {
-    "relay": "wss://relay.example.com",
-    "org_id": "myorg",
-    "token": "mst_cli_<token>"
-  }
-}
+```bash
+muster fleet add east deploy@prod-east --transport cloud --mode muster --path /opt/myapp
 ```
 
-| Field | Description |
-|-------|-------------|
-| `cloud.relay` | WebSocket URL of the relay server |
-| `cloud.org_id` | Organization identifier |
-| `cloud.token` | CLI access token (prefixed `mst_cli_`) |
+When you are ready to deploy, run `muster fleet deploy prod-east` using the
+local name you chose. Omitting the target selects the full fleet.
 
-Set via `muster settings --global` or edit the JSON file directly.
+## Self-hosted relays
 
-### Token references
-
-Instead of storing the token directly in settings, use `cloud.token_ref` to reference a named token from the credential system:
-
-```json
-{
-  "cloud": {
-    "relay": "wss://relay.example.com",
-    "org_id": "myorg",
-    "token_ref": "cloud-prod"
-  }
-}
-```
-
-The referenced token is resolved from `~/.muster/tokens/cloud.json` (mode 600).
+Pass `--relay https://relay.example.com` to both `muster cloud login` and
+`muster cloud connect`. For headless clients, provide `MUSTER_CLOUD_TOKEN`
+through the CI secret store and set `MUSTER_CLOUD_RELAY`. Keep tokens out of
+shell history, issue reports and project files. For the protocol and
+alternative enrollment options, see the [agent and tunnel repository](https://github.com/Muster-dev/muster-fleet-cloud).
 
 ## Transport Functions
 

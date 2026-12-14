@@ -1,5 +1,10 @@
 # Muster Documentation
 
+## First steps
+
+- [Deploy and roll back a local example](../examples/local-deploy/README.md)
+- [Run the tests and contribute](../CONTRIBUTING.md)
+
 ## Engine API
 
 - [Engine API](ENGINE-API.md) -- Every `--json` command and event shape (the contract for muster-tui and scripts)
