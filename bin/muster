@@ -4,7 +4,7 @@
 # https://getmuster.dev | https://github.com/Muster-dev/muster
 set -uo pipefail
 
-MUSTER_VERSION="0.8.2"
+MUSTER_VERSION="0.9.0"
 
 # Resolve symlinks (macOS bash 3.2 has no readlink -f)
 _muster_self="${BASH_SOURCE[0]}"
@@ -45,36 +45,26 @@ export MUSTER_QUIET MUSTER_VERBOSE MUSTER_MINIMAL MUSTER_NO_VERIFY
 
 # ── App integrity check (inline — no sourced deps for trust bootstrap) ──
 if [[ -f "$MUSTER_ROOT/.muster.manifest" && "${MUSTER_NO_VERIFY}" != "true" ]]; then
-  # Animated loading message — cycles through orange/yellow hues
-  _m_msgs=(
-    "Squeezing the mustard..."
-    "Warming up the condiments..."
-    "Checking the jar for tampering..."
-    "Inspecting the secret sauce..."
-    "Shaking the bottle..."
-    "Making sure nobody spiked the mustard..."
-    "Verifying the recipe..."
-    "Tasting for freshness..."
-  )
-  _m_msg_idx=$(( RANDOM % ${#_m_msgs[@]} ))
-  _m_loading_msg="${_m_msgs[$_m_msg_idx]}"
+  # Keep fast commands quiet. A slow verification still explains the wait.
+  _m_loading_msg="Verifying muster files..."
   _m_anim_pid=""
   # Only animate on an interactive terminal, and only on stderr, so piped
   # output (muster --version | …, CI logs) stays clean.
-  if [[ -t 2 && -z "${NO_COLOR:-}" ]]; then
-  (
-    _lc=(166 172 178 208 214 220 226 220 214 208 178 172)
-    _ls=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
-    _li=0
-    _si=0
-    while true; do
-      printf '\r\033[38;5;%dm  %s %s\033[0m' "${_lc[$_li]}" "${_ls[$_si]}" "$_m_loading_msg" >&2
-      _li=$(( (_li + 1) % ${#_lc[@]} ))
-      _si=$(( (_si + 1) % ${#_ls[@]} ))
-      sleep 0.1
-    done
-  ) &
-  _m_anim_pid=$!
+  if [[ -t 1 && -t 2 && -z "${NO_COLOR:-}" && "$MUSTER_QUIET" != true && "$MUSTER_MINIMAL" != true ]]; then
+    (
+      sleep 0.4
+      _lc=(166 172 178 208 214 220 226 220 214 208 178 172)
+      _ls=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+      _li=0
+      _si=0
+      while true; do
+        printf '\r\033[38;5;%dm  %s %s\033[0m' "${_lc[$_li]}" "${_ls[$_si]}" "$_m_loading_msg" >&2
+        _li=$(( (_li + 1) % ${#_lc[@]} ))
+        _si=$(( (_si + 1) % ${#_ls[@]} ))
+        sleep 0.1
+      done
+    ) &
+    _m_anim_pid=$!
   fi
   _integrity_fail=false
 
@@ -185,7 +175,7 @@ if [[ -f "$MUSTER_ROOT/.muster.manifest" && "${MUSTER_NO_VERIFY}" != "true" ]]; 
     kill "$_m_anim_pid" 2>/dev/null; wait "$_m_anim_pid" 2>/dev/null
     printf '\r\033[K' >&2
   fi
-  unset _m_r _m_y _m_g _m_d _m_0 _integrity_fail _m_sig_file _m_pubkey _m_tmp_sig _m_manifest _m_lib _m_file _m_expected _m_actual _repair _m_msgs _m_msg_idx _m_loading_msg _m_anim_pid
+  unset _m_r _m_y _m_g _m_d _m_0 _integrity_fail _m_sig_file _m_pubkey _m_tmp_sig _m_manifest _m_lib _m_file _m_expected _m_actual _repair _m_loading_msg _m_anim_pid
 fi
 
 # ── Fast path: no lib loading needed ──
@@ -229,7 +219,7 @@ if ! has_cmd jq; then
 fi
 
 # ── Apply persistent minimal setting ──
-if [[ "$MUSTER_MINIMAL" != "true" ]]; then
+if [[ "$MUSTER_MINIMAL" != "true" && -f "$GLOBAL_CONFIG_FILE" ]]; then
   _min_val=$(global_config_get "minimal" 2>/dev/null || true)
   if [[ "$_min_val" == "true" ]]; then
     MUSTER_MINIMAL=true
@@ -239,53 +229,67 @@ if [[ "$MUSTER_MINIMAL" != "true" ]]; then
 fi
 
 # ── First-run onboarding ──
-# Shows a welcome flow on the very first interactive `muster` invocation.
-# Writes ~/.muster/.first_run_done sentinel so it only runs once.
+# Reuse the short guide in a terminal, in pipes, and in the bash dashboard.
+_muster_start() {
+  printf '\n  %b%bmuster%b  %bv%s%b\n' "$BOLD" "$ACCENT_BRIGHT" "$RESET" "$DIM" "$MUSTER_VERSION" "$RESET"
+  printf '  Deploy your scripts in order and check each service.\n\n'
+  printf '    %b%-30s%b %s\n' "$BOLD" "muster demo" "$RESET" "Try an isolated sample"
+  printf '    %b%-30s%b %s\n' "$BOLD" "muster setup --scan --dry-run" "$RESET" "Preview this folder"
+  printf '    %b%-30s%b %s\n' "$BOLD" "muster setup" "$RESET" "Configure a project"
+  printf '\n  %bmuster --help    muster contribute    docs.getmuster.dev%b\n\n' "$DIM" "$RESET"
+}
+
 _first_run_check() {
-  # Skip in minimal mode, non-TTY, or if already completed
-  [[ "$MUSTER_MINIMAL" == "true" ]] && return 1
-  [[ ! -t 0 ]] && return 1
-  [[ -f "$HOME/.muster/.first_run_done" ]] && return 1
-  # Already inside a configured project (e.g. a cloned repo): skip the
-  # welcome flow, mark it done, and go straight to the dashboard.
-  if find_config &>/dev/null; then
-    mkdir -p "$HOME/.muster" && touch "$HOME/.muster/.first_run_done"
-    return 1
+  [[ "$MUSTER_MINIMAL" == true || ! -t 0 || ! -t 1 || -f "$HOME/.muster/.first_run_done" ]] && return 1
+  mkdir -p "$HOME/.muster" && touch "$HOME/.muster/.first_run_done"
+  # A cloned project already has its own dashboard.
+  if find_config &>/dev/null; then return 1; fi
+  if [[ "${MUSTER_SPLASH:-}" == 1 && "$MUSTER_ANSI" == true ]]; then
+    source "$MUSTER_ROOT/lib/tui/matrix.sh"
+    _matrix_splash
   fi
-
-  # Matrix splash animation
-  source "$MUSTER_ROOT/lib/tui/matrix.sh"
-  _matrix_splash
-
-  echo ""
-  printf '  %b%bWelcome to muster%b — universal deploy framework\n' "${BOLD}" "${ACCENT_BRIGHT}" "${RESET}"
-  echo ""
-  printf '  %b•%b Deploy any stack: Docker, Compose, Kubernetes, bare metal\n' "${ACCENT}" "${RESET}"
-  printf '  %b•%b Live health dashboard, rollbacks, and fleet deploys\n' "${ACCENT}" "${RESET}"
-  printf '  %b•%b Zero dependencies — pure bash, works everywhere\n' "${ACCENT}" "${RESET}"
-  echo ""
-
-  printf '  Would you like to set up a project now? [Y/n] '
-  local _answer=""
-  IFS= read -rsn1 _answer || true
-  printf '\n\n'
-
-  # Create sentinel (ensure ~/.muster exists)
-  mkdir -p "$HOME/.muster"
-  printf '' > "$HOME/.muster/.first_run_done"
-
-  case "$_answer" in
-    n|N)
-      return 1
-      ;;
-    *)
-      return 0
-      ;;
-  esac
+  _muster_start
+  local choice
+  while true; do
+    printf '  %b[D]%bemo   [P]review   [S]etup   [O]pen dashboard   [Q]uit  ' "$ACCENT_BRIGHT" "$RESET"
+    IFS= read -rsn1 choice || exit 0
+    printf '\n'
+    case "$choice" in
+      ""|d|D) source "$MUSTER_ROOT/lib/commands/demo.sh"; cmd_demo; exit $? ;;
+      p|P) source "$MUSTER_ROOT/lib/commands/setup.sh"; cmd_setup --scan --dry-run; exit $? ;;
+      s|S|y|Y) return 0 ;;
+      o|O|n|N) return 1 ;;
+      q|Q|$'\033') exit 0 ;;
+    esac
+  done
 }
 
 # ── Route commands ──
 case "${1:-}" in
+  contribute)
+    shift
+    case "${1:-}" in
+      -h|--help) echo "Usage: muster contribute"; echo "" ;;
+      "") ;;
+      *) _unknown_flag "$1" contribute; exit 1 ;;
+    esac
+    printf '  %bContribute to muster%b\n\n' "$BOLD" "$RESET"
+    echo "  Run the scanner tests from a fresh checkout:"
+    echo ""
+    echo "    git clone https://github.com/Muster-dev/muster.git"
+    echo "    cd muster"
+    echo "    bash tests/test_scanner.sh"
+    echo ""
+    echo "  Guide     https://getmuster.dev/contribute"
+    echo "  Issues    https://github.com/Muster-dev/muster/issues"
+    echo "  Go TUI    https://github.com/Muster-dev/muster-tui"
+    echo "  Leave private logs, tokens and server names out of issues."
+    ;;
+  demo)
+    shift
+    source "$MUSTER_ROOT/lib/commands/demo.sh"
+    cmd_demo "$@"
+    ;;
   setup|init)
     shift
     source "$MUSTER_ROOT/lib/commands/setup.sh"
@@ -494,11 +498,16 @@ case "${1:-}" in
     fi
     _h_sec() { printf '\n%b%s%b\n' "${BOLD}" "$1" "${RESET}"; }
     _h() { printf '  %-12s %s\n' "$1" "$2"; }
-    printf '%bmuster%b %bv%s%b — universal deploy framework\n' "${BOLD}${ACCENT_BRIGHT}" "${RESET}" "${DIM}" "$MUSTER_VERSION" "${RESET}"
+    printf '%bmuster%b %bv%s%b — deploy from your terminal\n' "${BOLD}${ACCENT_BRIGHT}" "${RESET}" "${DIM}" "$MUSTER_VERSION" "${RESET}"
     echo ""
     echo "Usage: muster [command] [flags]     (no command opens the dashboard)"
     echo "       muster help <command>        (same as muster <command> --help)"
 
+    _h_sec "Get started"
+    _h demo       "Try a sample deploy offline (also: demo --failure)"
+    _h contribute "Find a project and run your first test"
+    _h setup      "Set up a project (alias: init, --scan for no prompts)"
+    printf '  %bPreview first: muster setup --scan --dry-run%b\n' "$DIM" "$RESET"
     _h_sec "Deploy"
     _h deploy     "Deploy services (all, or name them; --dry-run to preview)"
     _h status     "Health of every service"
@@ -535,7 +544,6 @@ case "${1:-}" in
     _h mcp        "MCP server for Claude, Cursor, VS Code (mcp install <client>)"
 
     _h_sec "Project"
-    _h setup      "Set up this project (alias: init; --scan for no prompts)"
     _h hooks      "List, inspect and approve hook scripts"
     _h doctor     "Diagnose problems (--fix repairs what it can)"
     _h cleanup    "Clear stuck processes, stale locks and old logs"
@@ -568,9 +576,14 @@ case "${1:-}" in
     _hf "--no-verify"   "Skip the startup integrity check"
     _hf "-h, --help"    "Show this help"
     echo ""
-    echo "Docs: https://getmuster.dev  ·  muster <command> --help for flags"
+    echo "Docs: https://docs.getmuster.dev  ·  muster <command> --help for flags"
     ;;
   "")
+    # Redirection should not start a full-screen app or provision its token.
+    if [[ "$MUSTER_MINIMAL" != true && ( ! -t 0 || ! -t 1 ) ]]; then
+      _muster_start
+      exit 0
+    fi
     # First-run onboarding (skipped for --minimal and non-TTY)
     if _first_run_check; then
       source "$MUSTER_ROOT/lib/commands/setup.sh"
@@ -592,6 +605,7 @@ case "${1:-}" in
         _build_context_warn_minimal
       else
         echo "muster: no project found here (run: muster setup)"
+        echo "  Try: muster demo   or   muster setup --scan --dry-run"
         if [[ -f "$HOME/.muster/projects.json" ]] && has_cmd jq; then
           _recent=$(jq -r '.projects[]? | "  \(.name)\t\(.path)"' "$HOME/.muster/projects.json" 2>/dev/null | head -5)
           if [[ -n "$_recent" ]]; then

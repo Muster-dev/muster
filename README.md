@@ -3,16 +3,35 @@
 </p>
 
 <p align="center">
-  Deploy the setup you already have to any server, even behind NAT. Pure bash (3.2+); needs only jq and curl.
+  Run your deploy scripts in order, check each service and roll back when needed.
 </p>
 
 <p align="center">
-  <a href="https://getmuster.dev">Website</a> · <a href="https://github.com/Muster-dev/muster">GitHub</a> · <a href="https://github.com/Muster-dev/muster/issues">Issues</a>
+  <a href="https://getmuster.dev">Website</a> · <a href="https://docs.getmuster.dev/getting-started/quickstart">Quickstart</a> · <a href="examples/local-deploy/README.md">Local example</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="https://github.com/Muster-dev/muster/issues">Issues</a>
 </p>
 
----
+**muster** is an Apache-2.0 CLI for deployments on your own servers. Keep your
+Docker Compose files, Kubernetes manifests or shell scripts. The CLI handles
+the order, health checks, logs and recovery. Use it locally, over SSH or
+through the optional Fleet Cloud relay for servers behind NAT.
 
-**muster** gives any project a polished deploy experience — interactive dashboard, health checks, rollback, log streaming — regardless of stack. It doesn't know how to deploy your app. It knows how to run your scripts beautifully and verify everything works.
+## Try it before connecting a server
+
+Use Bash 3.2 or newer, Git, curl and jq. From a source checkout you can run
+these examples without installing muster, signing in or starting a container.
+
+```bash
+git clone https://github.com/Muster-dev/muster.git
+cd muster
+./bin/muster demo
+./bin/muster demo --failure
+```
+
+The demo runs local hooks for a sample bookshop. It simulates Redis, the API
+and the web service using files in a temporary folder. The failure example
+shows how `muster explain` diagnoses a failed build offline. The demo removes
+its temporary home and project on exit. For a project you can change, follow
+the [deploy and rollback walkthrough](examples/local-deploy/README.md).
 
 ## Install
 
@@ -30,6 +49,7 @@ Or clone manually:
 
 ```bash
 git clone https://github.com/Muster-dev/muster.git ~/.muster/repo
+mkdir -p ~/.local/bin
 ln -s ~/.muster/repo/bin/muster ~/.local/bin/muster
 ln -s ~/.muster/repo/bin/muster-mcp ~/.local/bin/muster-mcp
 ```
@@ -40,13 +60,30 @@ Or add to your shell profile (`.zshrc` / `.bashrc`):
 export PATH="$PATH:/path/to/muster/bin"
 ```
 
-## Quick Start
+## Quick start
+
+Start in your project. Preview the detected services before creating any files.
+If the project uses Kubernetes, the scanner may query your current cluster.
 
 ```bash
 cd your-project
-muster setup       # guided wizard — scans project, creates muster.json + hook scripts
-muster             # open the dashboard
+muster setup --scan --dry-run
 ```
+
+Run `muster setup` for the guided flow. It writes `muster.json` and shell
+scripts in `.muster/hooks/`. Review the scripts and their targets before you
+approve changes on a machine. With an existing `api` service, you can also
+point muster at your own script.
+
+```bash
+muster setup --deploy-cmd api="./deploy.sh api"   # optional
+muster hooks api deploy                           # inspect the generated hook
+muster deploy --dry-run                           # preview without deploying
+```
+
+When the plan looks right, run `muster deploy` and then `muster status`.
+Use `muster` to open the dashboard. The [full-screen Go app](https://github.com/Muster-dev/muster-tui)
+is optional. Use `muster-tui --demo` with version 1.3 or newer to explore it offline.
 
 Or skip the wizard entirely with flags:
 
@@ -67,7 +104,9 @@ muster setup --help                                     # see all flags
 
 | Command | Description |
 |---------|-------------|
-| `muster` | Dashboard: live health, rollout state, a suggested next step (Enter runs it), actions |
+| `muster` | Open the interactive dashboard. Without a terminal, print the starting commands. |
+| `muster demo [--failure]` | Exercise local sample hooks and their health checks in a temporary project |
+| `muster contribute` | Find a first test, repositories and the contribution guide |
 | `muster deploy [svc...]` | Deploy all services in deploy order, or the ones you name (`--dry-run`, `--yes`, `--stop-on-failure`, `--from <svc>`, `--no-preflight`) |
 | `muster status` | Health of every service (`--json`) |
 | `muster logs <svc>` | Stream logs; `--tail 200` prints and exits (`--follow`, `--json`) |
@@ -91,6 +130,7 @@ muster setup --help                                     # see all flags
 | Command | Description |
 |---------|-------------|
 | `muster fleet` | Fleet manager: one project → many servers (SSH or Fleet Cloud) |
+| `muster fleet add <name> --transport cloud` | Use the paired agent of that name and its configured project |
 | `muster fleet add <name> user@host` | Add a server (`--mode`, `--transport`, `--port`, `--path`, `--key`) |
 | `muster fleet deploy\|status\|rollback [target]` | Act on every server, a group or one server (`--parallel`) |
 | `muster fleet logs\|restart\|history <server>` | Logs, restarts and history of one server |
@@ -295,7 +335,7 @@ Remote services use `ssh user@host "bash -s" < hook.sh` — credentials are expo
 Deploy your entire project to multiple machines with a single command. Fleet supports SSH and cloud relay transports with two deploy modes.
 
 ```bash
-muster fleet init                    # create remotes.json
+muster fleet init                    # create the default fleet and group
 muster fleet add prod-1 deploy@10.0.1.10 --mode muster --path /opt/myapp
 muster fleet add prod-2 deploy@10.0.1.11 --mode push
 muster fleet group web prod-1 prod-2 # group machines
@@ -305,6 +345,17 @@ muster fleet deploy --parallel       # all machines in parallel
 muster fleet status                  # check health across fleet
 muster fleet rollback                # rollback across fleet
 ```
+
+Already paired a server through Fleet Cloud? On your computer, add the
+agent by name and check the connection before deploying.
+
+```bash
+muster fleet add prod-east --transport cloud
+muster fleet test prod-east
+```
+
+For an older CLI or an alias, use `muster fleet add east deploy@prod-east --transport cloud --mode muster`.
+See [Fleet Cloud setup](docs/fleet/cloud-transport.md) for the server side.
 
 **Two deploy modes:**
 - **`muster` mode** — remote has muster installed, runs `muster deploy` remotely
@@ -504,8 +555,8 @@ There are 21 tools (`project_info`, `status`, `logs`, `history`, `explain`, `doc
 ### Requirements
 
 - **bash 3.2+** — no newer features required (works with macOS default bash)
-- **jq** or **python3** — for reading muster.json (jq preferred, python3 as fallback)
-- **curl** — for HTTP health checks and skill installs
+- **jq** — required for the demo, JSON output and full functionality. Python 3 is a fallback for basic configuration reads.
+- **Git and curl** — for installation, updates, repository history and HTTP health checks
 
 Optional tools (detected automatically, features degrade gracefully without them):
 
@@ -514,7 +565,6 @@ Optional tools (detected automatically, features degrade gracefully without them
 | `docker` | Docker/Compose stack deploys, dev stack infra services |
 | `kubectl` | Kubernetes deploys, health checks, diagnostics |
 | `ssh` | Remote deployment over SSH |
-| `jq` | Config read/write (required for `muster settings --global` writes) |
 | `security` (macOS) | Keychain credential storage |
 | `secret-tool` / `pass` (Linux) | Keychain credential storage |
 
@@ -624,7 +674,7 @@ See [docs/docs-index.md](docs/docs-index.md) for the full index.
 
 ## Philosophy
 
-- **Pure bash** — zero runtime dependencies, runs anywhere bash runs
+- **Bash 3.2+** — use the shell shipped with macOS or Linux
 - **Modular** — each file does one thing
 - **Your scripts, your way** — muster orchestrates, you decide how things deploy
 - **Stack agnostic** — Docker, k8s, bare metal, cloud — if you can script it, muster can run it
@@ -633,12 +683,14 @@ See [docs/docs-index.md](docs/docs-index.md) for the full index.
 
 ## Contributing
 
-PRs welcome. The codebase is modular by design — each file in `lib/` is self-contained.
-
-### Running tests
+[Start with a small patch](CONTRIBUTING.md). Add a scanner fixture for a stack
+you use, improve an error message or share an integration. A reproducible
+[issue](https://github.com/Muster-dev/muster/issues/new/choose) is useful too.
 
 ```bash
-make test
+make quick    # scanner, first run and local rollback
+make lint     # syntax and ShellCheck
+make test     # full suite
 ```
 
 ## License

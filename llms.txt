@@ -1,14 +1,18 @@
 # Muster
 
-> Universal deploy framework. Pure bash, zero dependencies, modular TUI. Orchestrates deploy/health/rollback by running user-provided hook scripts with beautiful terminal output.
+> Open-source CLI for running deploy hooks, checking services and rolling back on your own servers.
 
-Muster is a CLI tool (`bin/muster`) that gives any project a polished deploy experience — interactive dashboard, health checks, rollback, log streaming — regardless of stack. It doesn't deploy your app. It runs your scripts beautifully and verifies everything works.
+Run `./bin/muster demo` from this checkout to try local hooks in a temporary
+folder. `./bin/muster demo --failure` explains a sample build failure offline.
+For your own project use `muster setup --scan --dry-run` before writing config.
+The [contribution guide](CONTRIBUTING.md) and [local example](examples/local-deploy/README.md)
+include a quick test and a full rollback exercise.
 
 - Language: Bash (3.2+ compatible, macOS/Linux)
 - Config: `muster.json` at project root
 - Hooks: `.muster/hooks/<service>/deploy.sh|health.sh|rollback.sh|logs.sh|cleanup.sh`
 - Skills: community addons in `~/.muster/skills/`
-- No external dependencies required (uses jq or python3 for JSON if available)
+- Use Git, curl and jq. Python 3 can handle basic config reads without jq.
 
 ## Core
 

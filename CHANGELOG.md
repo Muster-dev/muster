@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-13
+
+### Added
+- `muster demo` runs three file-backed services in a temporary project. Use `--failure` to see an offline build diagnosis.
+- `muster contribute`, a local rollback example and `make quick` give new contributors a starting point.
+- `muster fleet add NAME --transport cloud` uses the paired agent and its project. Existing `user@host` forms keep their defaults.
+
+### Changed
+- The first run offers a demo, a setup preview and the dashboard. Set `MUSTER_SPLASH=1` for the original animation. Redirecting bare `muster` prints a short guide without starting a TUI.
+- The Bash dashboard separates project health caches, checks hook changes, and routes fleet pings through the configured transport. Use `muster status` for on-demand remote service checks.
+- `muster doctor` releases its output pipe when each category finishes. Duplicate fleet entries report failure.
+
 ## [0.8.2] - 2026-11-29
 
 ### Added

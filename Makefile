@@ -1,7 +1,12 @@
-.PHONY: test lint docs manifest manifest-sign manifest-verify release
+.PHONY: test quick lint docs manifest manifest-sign manifest-verify release
 
 test:
 	@bash tests/test_runner.sh
+
+quick:
+	@bash tests/test_scanner.sh
+	@bash tests/test_onboarding.sh
+	@bash tests/test_local_example.sh
 
 lint:
 	@echo "Checking syntax..."

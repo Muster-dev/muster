@@ -110,7 +110,7 @@ _status_json_extra() {
 cmd_status() {
   local _json_mode=false
 
-  while [[ "${1:-}" == --* ]]; do
+  while [[ "${1:-}" == -* ]]; do
     case "$1" in
       --help|-h)
         echo "Usage: muster status [flags]"
@@ -145,12 +145,18 @@ cmd_status() {
 
   if [[ "$_json_mode" == "false" ]]; then
     echo ""
-    printf '  %b%s%b — Service Status\n' "${BOLD}" "$project" "${RESET}"
+    printf '  %b%bmuster%b  /  %b%s%b  /  Services\n' "$BOLD" "$ACCENT_BRIGHT" "$RESET" "$BOLD" "$project" "$RESET"
     echo ""
   fi
 
   local services
   services=$(config_services)
+
+  if [[ "$_json_mode" == false && -z "$services" ]]; then
+    info "No services configured yet."
+    try_hint "muster setup --scan --dry-run"
+    return 0
+  fi
 
   # Human mode: one aligned column for the status word (readable without colour)
   local _st_w=12 _st_n
@@ -158,6 +164,8 @@ cmd_status() {
     _st_n=$(jq -r '[.services | to_entries[] | (.value.name // .key) | length] | max // 12' "$CONFIG_FILE" 2>/dev/null)
     [[ "$_st_n" =~ ^[0-9]+$ ]] && _st_w=$_st_n
   fi
+  local _healthy_icon="●" _off_icon="○"
+  if ! _muster_utf8; then _healthy_icon="*"; _off_icon="-"; fi
   local _st_ok=0 _st_bad=0 _st_off=0 _st_bad_svc=""
   local _st_appr=0 _st_appr_svc="" _st_appr_cfg=false
   # Args: icon colour name remote-tag label label-colour
@@ -186,6 +194,7 @@ cmd_status() {
     [[ -z "$svc" ]] && continue
     local name
     name=$(config_get ".services.${svc}.name")
+    if [[ "$_json_mode" == false && ( -z "$name" || "$name" == null ) ]]; then name="$svc"; fi
 
     local hook="${project_dir}/.muster/hooks/${svc}/health.sh"
     local _status_hook_dir="${project_dir}/.muster/hooks/${svc}"
@@ -249,7 +258,7 @@ cmd_status() {
         printf '%s:{"name":%s,"status":"disabled","health_type":%s,"detail":"health check disabled"%s}' \
           "$(_json_str "$svc")" "$(_json_str "$name")" "$(_json_str "$health_type")" "$(_status_json_extra "$svc" "$project_dir")"
       else
-        _status_line "○" "${GRAY}" "$name" "$_remote_tag" "disabled" "${DIM}"
+        _status_line "$_off_icon" "${GRAY}" "$name" "$_remote_tag" "disabled" "${DIM}"
         _st_off=$(( _st_off + 1 ))
       fi
     elif [[ "$_has_health_hook" == "true" ]]; then
@@ -300,12 +309,12 @@ cmd_status() {
       else
         if [[ "$_health_ok" == "true" ]]; then
           stop_spinner
-          _status_line "●" "${GREEN}" "$name" "$_remote_tag" "healthy" "${GREEN}"
+          _status_line "$_healthy_icon" "${GREEN}" "$name" "$_remote_tag" "healthy" "${GREEN}"
           _st_ok=$(( _st_ok + 1 ))
           _status_rollout_lines "$svc" "$project_dir"
         else
           stop_spinner
-          _status_line "●" "${RED}" "$name" "$_remote_tag" "unhealthy" "${RED}"
+          _status_line "$SYM_ERR" "${RED}" "$name" "$_remote_tag" "unhealthy" "${RED}"
           _st_bad=$(( _st_bad + 1 ))
           [[ -z "$_st_bad_svc" ]] && _st_bad_svc="$svc"
           _status_rollout_lines "$svc" "$project_dir"
@@ -326,7 +335,7 @@ cmd_status() {
         printf '%s:{"name":%s,"status":"no_health_check","health_type":"","detail":"no health hook"%s}' \
           "$(_json_str "$svc")" "$(_json_str "$name")" "$(_status_json_extra "$svc" "$project_dir")"
       else
-        _status_line "○" "${GRAY}" "$name" "$_remote_tag" "no health check" "${DIM}"
+        _status_line "$_off_icon" "${GRAY}" "$name" "$_remote_tag" "no health check" "${DIM}"
         _st_off=$(( _st_off + 1 ))
       fi
     fi
